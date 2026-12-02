@@ -216,6 +216,46 @@ if "selected_toppings" not in st.session_state:
 if "order_counter" not in st.session_state:
     st.session_state.order_counter = 0
 
+
+# Add the currently configured drink to the cart.
+# This runs as a button callback, before Streamlit recreates the widgets.
+def add_selected_drink_to_cart(drink, topping_names):
+    selected_toppings = [
+        name
+        for i, name in enumerate(topping_names)
+        if st.session_state.get(f"topping_select_{i}", False)
+    ]
+
+    size = st.session_state.get("drink_size", "M")
+    quantity = int(st.session_state.get("drink_quantity", 1))
+    ice = st.session_state.get("drink_ice", "100%")
+    sugar = st.session_state.get("drink_sugar", "100%")
+
+    drink_price = MENU[drink]["price"] + SIZE_PRICE[size]
+    topping_total = sum(TOPPINGS[name]["price"] for name in selected_toppings)
+    unit_price = drink_price + topping_total
+    total_item = unit_price * quantity
+
+    cart_item = {
+        "id": str(uuid.uuid4())[:8],
+        "Tên món": drink,
+        "Size": size,
+        "Topping": ", ".join(selected_toppings) if selected_toppings else "Không",
+        "Đá": ice,
+        "Đường": sugar,
+        "Số lượng": quantity,
+        "Đơn giá": unit_price,
+        "Thành tiền": total_item
+    }
+
+    st.session_state.cart.append(cart_item)
+
+    # Safe here: callbacks run before the widgets are instantiated again.
+    for i in range(len(topping_names)):
+        st.session_state[f"topping_select_{i}"] = False
+
+    st.session_state.cart_item_added = True
+
 # ============================================
 # 6. IMAGE FUNCTION
 # ============================================
@@ -482,32 +522,15 @@ if page == "🛒 Bán hàng":
         # ADD TO CART
         # ------------------------------------
 
-        if st.button(
+        st.button(
             "➕ THÊM VÀO GIỎ HÀNG",
-            use_container_width=True
-        ):
+            use_container_width=True,
+            on_click=add_selected_drink_to_cart,
+            args=(drink, topping_names)
+        )
 
-            cart_item = {
-                "id": str(uuid.uuid4())[:8],
-                "Tên món": drink,
-                "Size": size,
-                "Topping": ", ".join(toppings) if toppings else "Không",
-                "Đá": ice,
-                "Đường": sugar,
-                "Số lượng": int(quantity),
-                "Đơn giá": unit_price,
-                "Thành tiền": total_item
-            }
-
-            st.session_state.cart.append(cart_item)
-
-            # Reset topping selections
-            for i in range(len(topping_names)):
-                st.session_state[f"topping_select_{i}"] = False
-
+        if st.session_state.pop("cart_item_added", False):
             st.success("Đã thêm món vào giỏ hàng!")
-
-            st.rerun()
 
     # ========================================
     # SHOPPING CART
