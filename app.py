@@ -1,87 +1,191 @@
 
 import streamlit as st
 import pandas as pd
-from datetime import datetime
+import os
 import uuid
+from datetime import datetime
 
-# ==========================================
-# 1. CẤU HÌNH TRANG
-# ==========================================
+# ============================================
+# 1. PAGE CONFIGURATION
+# ============================================
 
 st.set_page_config(
     page_title="Happy Milk Tea POS",
     page_icon="🧋",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-# ==========================================
-# 2. CSS GIAO DIỆN
-# ==========================================
+IMAGE_FOLDER = "images"
+
+# ============================================
+# 2. CSS DESIGN
+# ============================================
 
 st.markdown("""
 <style>
-    .stApp {
-        background-color: #FFF9F2;
-    }
+.stApp {
+    background-color: #FFF9F3;
+}
 
-    h1 {
-        color: #8B4513;
-        text-align: center;
-        font-weight: 800;
-    }
+h1, h2, h3 {
+    color: #81492D;
+}
 
-    h2, h3 {
-        color: #9B5D35;
-    }
+.main-header {
+    background: linear-gradient(120deg, #F5D8B8, #FFF0DF);
+    padding: 25px;
+    border-radius: 18px;
+    text-align: center;
+    margin-bottom: 20px;
+}
 
-    div.stButton > button {
-        background-color: #B8754D;
-        color: white;
-        border-radius: 10px;
-        border: none;
-        font-weight: bold;
-        min-height: 42px;
-    }
+.main-header h1 {
+    font-size: 38px;
+    color: #754020;
+    margin: 0;
+}
 
-    div.stButton > button:hover {
-        background-color: #8B4513;
-        color: white;
-    }
+.main-header p {
+    color: #8B5A3C;
+    font-size: 16px;
+}
 
-    [data-testid="stMetric"] {
-        background-color: #FFFFFF;
-        padding: 15px;
-        border-radius: 12px;
-        border: 1px solid #EAD7C5;
-    }
+.product-card {
+    background: white;
+    border: 1px solid #EAD6C3;
+    border-radius: 14px;
+    padding: 12px;
+    text-align: center;
+    min-height: 90px;
+}
 
-    .header-box {
-        background-color: #F5E2D0;
-        padding: 20px;
-        border-radius: 15px;
-        text-align: center;
-        margin-bottom: 20px;
-    }
+.price {
+    color: #B74725;
+    font-size: 19px;
+    font-weight: bold;
+}
+
+div.stButton > button {
+    background-color: #A96640;
+    color: white;
+    border-radius: 10px;
+    border: none;
+    font-weight: bold;
+}
+
+div.stButton > button:hover {
+    background-color: #754020;
+    color: white;
+}
+
+[data-testid="stMetric"] {
+    background: white;
+    border: 1px solid #EAD6C3;
+    padding: 15px;
+    border-radius: 12px;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
-# ==========================================
-# 3. DỮ LIỆU MENU
-# ==========================================
+# ============================================
+# 3. MENU DATA
+# ============================================
 
 MENU = {
-    "Trà sữa truyền thống": 30000,
-    "Trà sữa trân châu đường đen": 35000,
-    "Trà sữa matcha": 35000,
-    "Trà sữa socola": 35000,
-    "Trà sữa khoai môn": 35000,
-    "Trà sữa ô long": 32000,
-    "Trà đào": 30000,
-    "Trà vải": 30000,
-    "Trà chanh": 25000,
-    "Trà dâu": 30000,
-    "Trà sữa thái xanh": 35000,
-    "Trà sữa thái đỏ": 35000
+    "Trà sữa truyền thống": {
+        "price": 30000,
+        "image": "tra_sua_truyen_thong.jpg",
+        "emoji": "🧋"
+    },
+    "Trà sữa trân châu đường đen": {
+        "price": 35000,
+        "image": "tra_sua_duong_den.jpg",
+        "emoji": "🥤"
+    },
+    "Trà sữa matcha": {
+        "price": 35000,
+        "image": "tra_sua_matcha.jpg",
+        "emoji": "🍵"
+    },
+    "Trà sữa socola": {
+        "price": 35000,
+        "image": "tra_sua_socola.jpg",
+        "emoji": "🍫"
+    },
+    "Trà sữa khoai môn": {
+        "price": 35000,
+        "image": "tra_sua_khoai_mon.jpg",
+        "emoji": "🧋"
+    },
+    "Trà sữa ô long": {
+        "price": 32000,
+        "image": "tra_sua_o_long.jpg",
+        "emoji": "🥤"
+    },
+    "Trà đào": {
+        "price": 30000,
+        "image": "tra_dao.jpg",
+        "emoji": "🍑"
+    },
+    "Trà vải": {
+        "price": 30000,
+        "image": "tra_vai.jpg",
+        "emoji": "🍹"
+    },
+    "Trà chanh": {
+        "price": 25000,
+        "image": "tra_chanh.jpg",
+        "emoji": "🍋"
+    },
+    "Trà dâu": {
+        "price": 30000,
+        "image": "tra_dau.jpg",
+        "emoji": "🍓"
+    }
+}
+
+# ============================================
+# 4. TOPPING DATA
+# ============================================
+
+TOPPINGS = {
+    "Trân châu đen": {
+        "price": 5000,
+        "image": "tran_chau_den.jpg",
+        "emoji": "⚫"
+    },
+    "Trân châu trắng": {
+        "price": 7000,
+        "image": "tran_chau_trang.jpg",
+        "emoji": "⚪"
+    },
+    "Pudding": {
+        "price": 5000,
+        "image": "pudding.jpg",
+        "emoji": "🍮"
+    },
+    "Thạch phô mai": {
+        "price": 7000,
+        "image": "thach_pho_mai.jpg",
+        "emoji": "🧀"
+    },
+    "Kem cheese": {
+        "price": 10000,
+        "image": "kem_cheese.jpg",
+        "emoji": "🥛"
+    },
+    "Flan": {
+        "price": 8000,
+        "image": "flan.jpg",
+        "emoji": "🍮"
+    },
+    "Thạch trái cây": {
+        "price": 5000,
+        "image": "thach_trai_cay.jpg",
+        "emoji": "🍬"
+    }
 }
 
 SIZE_PRICE = {
@@ -90,19 +194,9 @@ SIZE_PRICE = {
     "XL": 10000
 }
 
-TOPPING_PRICE = {
-    "Trân châu đen": 5000,
-    "Trân châu trắng": 7000,
-    "Pudding": 5000,
-    "Thạch phô mai": 7000,
-    "Kem cheese": 10000,
-    "Flan": 8000,
-    "Thạch trái cây": 5000
-}
-
-# ==========================================
-# 4. KHỞI TẠO SESSION
-# ==========================================
+# ============================================
+# 5. SESSION STATE
+# ============================================
 
 if "cart" not in st.session_state:
     st.session_state.cart = []
@@ -110,159 +204,366 @@ if "cart" not in st.session_state:
 if "invoices" not in st.session_state:
     st.session_state.invoices = []
 
-if "invoice_counter" not in st.session_state:
-    st.session_state.invoice_counter = 0
+if "last_invoice" not in st.session_state:
+    st.session_state.last_invoice = None
 
-# ==========================================
-# 5. TIÊU ĐỀ
-# ==========================================
+if "selected_drink" not in st.session_state:
+    st.session_state.selected_drink = None
+
+if "selected_toppings" not in st.session_state:
+    st.session_state.selected_toppings = []
+
+if "order_counter" not in st.session_state:
+    st.session_state.order_counter = 0
+
+# ============================================
+# 6. IMAGE FUNCTION
+# ============================================
+
+def show_image(filename, emoji, width=180):
+
+    image_path = os.path.join(
+        IMAGE_FOLDER,
+        filename
+    )
+
+    if os.path.isfile(image_path):
+        st.image(
+            image_path,
+            use_container_width=True
+        )
+    else:
+        st.markdown(
+            f"<div style='text-align:center;"
+            f"font-size:{width // 2}px;"
+            f"padding:12px'>{emoji}</div>",
+            unsafe_allow_html=True
+        )
+
+# ============================================
+# 7. HEADER
+# ============================================
 
 st.markdown("""
-<div class="header-box">
+<div class="main-header">
     <h1>🧋 HAPPY MILK TEA</h1>
-    <p>Hệ thống quản lý bán hàng và thanh toán</p>
+    <p>Trà sữa ngon - Vị ngọt trao tay</p>
+    <p>HỆ THỐNG QUẢN LÝ BÁN HÀNG</p>
 </div>
 """, unsafe_allow_html=True)
 
-# ==========================================
-# 6. THANH ĐIỀU HƯỚNG
-# ==========================================
+# ============================================
+# 8. SIDEBAR
+# ============================================
+
+st.sidebar.title("🧋 HAPPY MILK TEA")
 
 page = st.sidebar.radio(
-    "MENU HỆ THỐNG",
+    "CHỨC NĂNG",
     [
         "🛒 Bán hàng",
-        "📊 Thống kê doanh thu",
+        "📊 Doanh thu",
         "📜 Lịch sử hóa đơn"
     ]
 )
 
-# ==========================================
-# 7. TRANG BÁN HÀNG
-# ==========================================
+st.sidebar.divider()
+
+st.sidebar.info(
+    "Happy Milk Tea POS\n\n"
+    "Phần mềm quản lý đơn hàng và thanh toán."
+)
+
+# ============================================
+# 9. SALES PAGE
+# ============================================
 
 if page == "🛒 Bán hàng":
 
-    st.subheader("🍹 CHỌN ĐỒ UỐNG")
+    st.title("🛒 BÁN HÀNG")
 
-    col1, col2 = st.columns(2)
+    # ----------------------------------------
+    # CUSTOMER INFORMATION
+    # ----------------------------------------
 
-    with col1:
+    with st.expander("Thông tin khách hàng", expanded=True):
 
-        drink = st.selectbox(
-            "Tên đồ uống",
-            list(MENU.keys())
+        customer_name = st.text_input(
+            "Tên khách hàng",
+            placeholder="Nhập tên khách hàng..."
         )
 
-        size = st.selectbox(
-            "Kích thước",
-            list(SIZE_PRICE.keys())
+        customer_phone = st.text_input(
+            "Số điện thoại",
+            placeholder="Nhập số điện thoại..."
         )
 
-        quantity = st.number_input(
-            "Số lượng",
-            min_value=1,
-            max_value=100,
-            value=1,
-            step=1
+    st.divider()
+
+    # ----------------------------------------
+    # DRINK MENU
+    # ----------------------------------------
+
+    st.subheader("🍹 MENU ĐỒ UỐNG")
+
+    drink_names = list(MENU.keys())
+
+    for start in range(0, len(drink_names), 3):
+
+        cols = st.columns(3)
+
+        for i, col in enumerate(cols):
+
+            index = start + i
+
+            if index >= len(drink_names):
+                break
+
+            name = drink_names[index]
+            item = MENU[name]
+
+            with col:
+
+                with st.container(border=True):
+
+                    show_image(
+                        item["image"],
+                        item["emoji"]
+                    )
+
+                    st.markdown(
+                        f"**{name}**"
+                    )
+
+                    st.markdown(
+                        f"<div class='price'>"
+                        f"{item['price']:,} VNĐ"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
+
+                    if st.button(
+                        "CHỌN MÓN",
+                        key=f"drink_{index}",
+                        use_container_width=True
+                    ):
+
+                        st.session_state.selected_drink = name
+
+                        st.rerun()
+
+    # ----------------------------------------
+    # SELECTED DRINK
+    # ----------------------------------------
+
+    st.divider()
+    st.subheader("🥤 TÙY CHỈNH ĐỒ UỐNG")
+
+    if st.session_state.selected_drink is None:
+
+        st.info("Vui lòng chọn một loại đồ uống ở menu phía trên.")
+
+    else:
+
+        drink = st.session_state.selected_drink
+
+        st.success(f"Đang chọn: {drink}")
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+
+            size = st.selectbox(
+                "Kích thước",
+                ["M", "L", "XL"],
+                key="drink_size"
+            )
+
+            quantity = st.number_input(
+                "Số lượng",
+                min_value=1,
+                max_value=100,
+                value=1,
+                key="drink_quantity"
+            )
+
+        with col2:
+
+            ice = st.selectbox(
+                "Lượng đá",
+                [
+                    "100%",
+                    "70%",
+                    "50%",
+                    "30%",
+                    "Không đá"
+                ],
+                key="drink_ice"
+            )
+
+        with col3:
+
+            sugar = st.selectbox(
+                "Lượng đường",
+                [
+                    "100%",
+                    "70%",
+                    "50%",
+                    "30%",
+                    "Không đường"
+                ],
+                key="drink_sugar"
+            )
+
+        # ------------------------------------
+        # TOPPING MENU
+        # ------------------------------------
+
+        st.subheader("⭐ CHỌN TOPPING")
+
+        topping_names = list(TOPPINGS.keys())
+
+        toppings = []
+
+        topping_cols = st.columns(4)
+
+        for i, name in enumerate(topping_names):
+
+            item = TOPPINGS[name]
+
+            with topping_cols[i % 4]:
+
+                with st.container(border=True):
+
+                    show_image(
+                        item["image"],
+                        item["emoji"],
+                        width=130
+                    )
+
+                    st.markdown(f"**{name}**")
+
+                    st.write(
+                        f"{item['price']:,} VNĐ"
+                    )
+
+                    selected = st.checkbox(
+                        "Thêm topping",
+                        key=f"topping_select_{i}"
+                    )
+
+                    if selected:
+                        toppings.append(name)
+
+        # ------------------------------------
+        # CALCULATE PRODUCT PRICE
+        # ------------------------------------
+
+        drink_price = (
+            MENU[drink]["price"]
+            + SIZE_PRICE[size]
         )
 
-    with col2:
-
-        toppings = st.multiselect(
-            "Topping",
-            list(TOPPING_PRICE.keys())
+        topping_total = sum(
+            TOPPINGS[t]["price"]
+            for t in toppings
         )
 
-        ice = st.selectbox(
-            "Lượng đá",
-            ["100%", "70%", "50%", "30%", "Không đá"]
+        unit_price = drink_price + topping_total
+
+        total_item = unit_price * quantity
+
+        st.info(
+            f"Giá mỗi ly: {unit_price:,} VNĐ | "
+            f"Tổng tiền món: {total_item:,} VNĐ"
         )
 
-        sugar = st.selectbox(
-            "Lượng đường",
-            ["100%", "70%", "50%", "30%", "Không đường"]
-        )
+        # ------------------------------------
+        # ADD TO CART
+        # ------------------------------------
 
-    # TÍNH GIÁ
-    drink_price = MENU[drink] + SIZE_PRICE[size]
+        if st.button(
+            "➕ THÊM VÀO GIỎ HÀNG",
+            use_container_width=True
+        ):
 
-    topping_total = sum(
-        TOPPING_PRICE[t] for t in toppings
-    )
+            cart_item = {
+                "id": str(uuid.uuid4())[:8],
+                "Tên món": drink,
+                "Size": size,
+                "Topping": ", ".join(toppings) if toppings else "Không",
+                "Đá": ice,
+                "Đường": sugar,
+                "Số lượng": int(quantity),
+                "Đơn giá": unit_price,
+                "Thành tiền": total_item
+            }
 
-    unit_price = drink_price + topping_total
+            st.session_state.cart.append(cart_item)
 
-    st.info(
-        f"Giá mỗi ly: {unit_price:,.0f} VNĐ"
-    )
+            # Reset topping selections
+            for i in range(len(topping_names)):
+                st.session_state[f"topping_select_{i}"] = False
 
-    if st.button("➕ THÊM VÀO GIỎ HÀNG", use_container_width=True):
+            st.success("Đã thêm món vào giỏ hàng!")
 
-        st.session_state.cart.append({
-            "Mã món": str(uuid.uuid4())[:8],
-            "Tên món": drink,
-            "Size": size,
-            "Topping": ", ".join(toppings) if toppings else "Không",
-            "Đá": ice,
-            "Đường": sugar,
-            "Số lượng": int(quantity),
-            "Đơn giá": unit_price,
-            "Thành tiền": unit_price * quantity
-        })
+            st.rerun()
 
-        st.success("Đã thêm sản phẩm vào giỏ hàng!")
-
-    # ======================================
-    # GIỎ HÀNG
-    # ======================================
+    # ========================================
+    # SHOPPING CART
+    # ========================================
 
     st.divider()
     st.subheader("🛒 GIỎ HÀNG")
 
     if st.session_state.cart:
 
-        df = pd.DataFrame(st.session_state.cart)
+        cart_df = pd.DataFrame(
+            st.session_state.cart
+        )
 
         st.dataframe(
-            df.drop(columns=["Mã món"]),
+            cart_df.drop(columns=["id"]),
             use_container_width=True,
             hide_index=True
         )
 
-        # XÓA MÓN
-        product_codes = [
-            item["Mã món"] for item in st.session_state.cart
-        ]
+        # REMOVE ITEM
 
-        selected_code = st.selectbox(
-            "Chọn món muốn xóa",
-            product_codes,
-            format_func=lambda code: next(
-                item["Tên món"] + " - " + code
+        selected_id = st.selectbox(
+            "Chọn món cần xóa",
+            options=[
+                item["id"]
                 for item in st.session_state.cart
-                if item["Mã món"] == code
+            ],
+            format_func=lambda x: next(
+                item["Tên món"] + " - " + x
+                for item in st.session_state.cart
+                if item["id"] == x
             )
         )
 
         if st.button("❌ XÓA MÓN ĐÃ CHỌN"):
+
             st.session_state.cart = [
-                item for item in st.session_state.cart
-                if item["Mã món"] != selected_code
+                item
+                for item in st.session_state.cart
+                if item["id"] != selected_id
             ]
+
             st.rerun()
 
-        # ==================================
-        # TÍNH TIỀN
-        # ==================================
+        # ====================================
+        # PAYMENT
+        # ====================================
+
+        st.divider()
+        st.subheader("💰 THANH TOÁN")
 
         subtotal = sum(
             item["Thành tiền"]
             for item in st.session_state.cart
         )
-
-        st.divider()
-        st.subheader("💰 THANH TOÁN")
 
         col1, col2 = st.columns(2)
 
@@ -273,65 +574,82 @@ if page == "🛒 Bán hàng":
                 min_value=0,
                 max_value=int(subtotal),
                 value=0,
-                step=5000
+                step=5000,
+                key="discount"
             )
 
             vat_rate = st.number_input(
-                "VAT (%)",
+                "Thuế VAT (%)",
                 min_value=0.0,
                 max_value=100.0,
                 value=0.0,
-                step=1.0
+                step=1.0,
+                key="vat_rate"
             )
 
         total_before_vat = subtotal - discount
 
-        vat = round(total_before_vat * vat_rate / 100)
+        vat = round(
+            total_before_vat * vat_rate / 100
+        )
 
         final_total = total_before_vat + vat
 
         with col2:
 
+            payment_method = st.selectbox(
+                "Phương thức thanh toán",
+                [
+                    "Tiền mặt",
+                    "Chuyển khoản",
+                    "Khác"
+                ]
+            )
+
             customer_money = st.number_input(
                 "Tiền khách đưa (VNĐ)",
                 min_value=0,
                 value=int(final_total),
-                step=10000
+                step=10000,
+                key="customer_money"
             )
 
         change = customer_money - final_total
 
-        # HIỂN THỊ TỔNG TIỀN
+        # TOTAL SUMMARY
 
         a, b, c = st.columns(3)
 
         a.metric(
             "Tạm tính",
-            f"{subtotal:,.0f} đ"
+            f"{subtotal:,} VNĐ"
         )
 
         b.metric(
             "Giảm giá",
-            f"{discount:,.0f} đ"
+            f"{discount:,} VNĐ"
         )
 
         c.metric(
             "TỔNG THANH TOÁN",
-            f"{final_total:,.0f} đ"
+            f"{final_total:,} VNĐ"
         )
 
         if change >= 0:
+
             st.success(
-                f"💵 Tiền thối lại: {change:,.0f} VNĐ"
-            )
-        else:
-            st.warning(
-                f"Khách còn thiếu: {-change:,.0f} VNĐ"
+                f"💵 Tiền thối lại: {change:,} VNĐ"
             )
 
-        # ==================================
-        # HOÀN TẤT THANH TOÁN
-        # ==================================
+        else:
+
+            st.warning(
+                f"Khách còn thiếu: {-change:,} VNĐ"
+            )
+
+        # ====================================
+        # CHECKOUT
+        # ====================================
 
         if st.button(
             "💳 XÁC NHẬN THANH TOÁN",
@@ -339,19 +657,25 @@ if page == "🛒 Bán hàng":
         ):
 
             if customer_money < final_total:
-                st.error("Khách chưa đưa đủ tiền!")
+
+                st.error(
+                    "Khách chưa thanh toán đủ tiền!"
+                )
 
             else:
 
-                st.session_state.invoice_counter += 1
+                st.session_state.order_counter += 1
 
                 invoice = {
                     "Mã hóa đơn": (
-                        f"HD{st.session_state.invoice_counter:04d}"
+                        f"HD{st.session_state.order_counter:04d}"
                     ),
                     "Thời gian": datetime.now().strftime(
                         "%d/%m/%Y %H:%M:%S"
                     ),
+                    "Khách hàng": customer_name or "Khách lẻ",
+                    "Số điện thoại": customer_phone or "Không có",
+                    "Phương thức": payment_method,
                     "Sản phẩm": st.session_state.cart.copy(),
                     "Tạm tính": subtotal,
                     "Giảm giá": discount,
@@ -363,45 +687,39 @@ if page == "🛒 Bán hàng":
 
                 st.session_state.invoices.append(invoice)
 
+                st.session_state.last_invoice = invoice
+
                 st.session_state.cart = []
 
-                st.session_state["last_invoice"] = invoice
-
-                st.success("🎉 THANH TOÁN THÀNH CÔNG!")
+                st.success("Thanh toán thành công!")
 
                 st.rerun()
 
     else:
 
-        st.info("Giỏ hàng đang trống. Hãy chọn đồ uống!")
+        st.info("Giỏ hàng hiện đang trống.")
 
-    # ======================================
-    # HIỂN THỊ HÓA ĐƠN VỪA THANH TOÁN
-    # ======================================
+    # ========================================
+    # LAST INVOICE
+    # ========================================
 
-    if st.session_state.get("last_invoice"):
+    if st.session_state.last_invoice:
 
         inv = st.session_state.last_invoice
 
         st.divider()
         st.subheader("🧾 HÓA ĐƠN VỪA THANH TOÁN")
 
-        st.markdown(f"""
-        **HAPPY MILK TEA**
-
-        Mã hóa đơn: {inv['Mã hóa đơn']}
-
-        Thời gian: {inv['Thời gian']}
-
-        --------------------------------
-
-        **Chi tiết sản phẩm**
-        """)
+        st.write(f"**HAPPY MILK TEA**")
+        st.write(f"Mã hóa đơn: {inv['Mã hóa đơn']}")
+        st.write(f"Thời gian: {inv['Thời gian']}")
+        st.write(f"Khách hàng: {inv['Khách hàng']}")
+        st.write(f"Thanh toán: {inv['Phương thức']}")
 
         invoice_df = pd.DataFrame(inv["Sản phẩm"])
 
         st.dataframe(
-            invoice_df.drop(columns=["Mã món"]),
+            invoice_df.drop(columns=["id"]),
             use_container_width=True,
             hide_index=True
         )
@@ -411,46 +729,48 @@ HAPPY MILK TEA
 ====================================
 Mã hóa đơn: {inv['Mã hóa đơn']}
 Thời gian: {inv['Thời gian']}
+Khách hàng: {inv['Khách hàng']}
+Số điện thoại: {inv['Số điện thoại']}
+Phương thức: {inv['Phương thức']}
 
 CHI TIẾT ĐƠN HÀNG
-{invoice_df.drop(columns=["Mã món"]).to_string(index=False)}
+{invoice_df.drop(columns=["id"]).to_string(index=False)}
 
 ====================================
-Tạm tính: {inv['Tạm tính']:,.0f} VNĐ
-Giảm giá: {inv['Giảm giá']:,.0f} VNĐ
-VAT: {inv['VAT']:,.0f} VNĐ
-
-TỔNG THANH TOÁN: {inv['Tổng tiền']:,.0f} VNĐ
-
-Khách đưa: {inv['Khách đưa']:,.0f} VNĐ
-Tiền thối: {inv['Tiền thối']:,.0f} VNĐ
+Tạm tính: {inv['Tạm tính']:,} VNĐ
+Giảm giá: {inv['Giảm giá']:,} VNĐ
+VAT: {inv['VAT']:,} VNĐ
+TỔNG TIỀN: {inv['Tổng tiền']:,} VNĐ
+Khách đưa: {inv['Khách đưa']:,} VNĐ
+Tiền thối: {inv['Tiền thối']:,} VNĐ
 
 ====================================
-        CAM ON QUY KHACH!
+       CAM ON QUY KHACH!
 """
 
         st.download_button(
-            "📥 TẢI HÓA ĐƠN",
+            "📥 TẢI HÓA ĐƠN TXT",
             data=invoice_text,
             file_name=f"{inv['Mã hóa đơn']}.txt",
             mime="text/plain",
             use_container_width=True
         )
 
-# ==========================================
-# 8. TRANG THỐNG KÊ DOANH THU
-# ==========================================
+# ============================================
+# 10. REVENUE PAGE
+# ============================================
 
-elif page == "📊 Thống kê doanh thu":
+elif page == "📊 Doanh thu":
 
-    st.subheader("📊 THỐNG KÊ DOANH THU")
+    st.title("📊 THỐNG KÊ DOANH THU")
 
     invoices = st.session_state.invoices
 
     if invoices:
 
         total_revenue = sum(
-            inv["Tổng tiền"] for inv in invoices
+            inv["Tổng tiền"]
+            for inv in invoices
         )
 
         total_orders = len(invoices)
@@ -465,7 +785,7 @@ elif page == "📊 Thống kê doanh thu":
 
         col1.metric(
             "Tổng doanh thu",
-            f"{total_revenue:,.0f} VNĐ"
+            f"{total_revenue:,} VNĐ"
         )
 
         col2.metric(
@@ -474,90 +794,99 @@ elif page == "📊 Thống kê doanh thu":
         )
 
         col3.metric(
-            "Số ly đã bán",
+            "Tổng số ly",
             total_products
         )
 
-        revenue_data = pd.DataFrame([
+        revenue_df = pd.DataFrame([
             {
                 "Mã hóa đơn": inv["Mã hóa đơn"],
                 "Thời gian": inv["Thời gian"],
+                "Khách hàng": inv["Khách hàng"],
                 "Tổng tiền": inv["Tổng tiền"]
             }
             for inv in invoices
         ])
 
-        st.subheader("Doanh thu từng hóa đơn")
+        st.subheader("Doanh thu theo hóa đơn")
 
         st.dataframe(
-            revenue_data,
+            revenue_df,
             use_container_width=True,
             hide_index=True
         )
 
         st.bar_chart(
-            revenue_data.set_index("Mã hóa đơn")["Tổng tiền"]
+            revenue_df.set_index("Mã hóa đơn")["Tổng tiền"]
         )
 
+        csv_data = revenue_df.to_csv(
+            index=False
+        ).encode("utf-8-sig")
+
         st.download_button(
-            "📥 XUẤT BÁO CÁO EXCEL (CSV)",
-            data=revenue_data.to_csv(index=False).encode("utf-8-sig"),
-            file_name="bao_cao_doanh_thu.csv",
+            "📥 XUẤT BÁO CÁO CSV",
+            data=csv_data,
+            file_name="doanh_thu_happy_milk_tea.csv",
             mime="text/csv"
         )
 
     else:
 
-        st.info("Chưa có dữ liệu doanh thu!")
+        st.info("Chưa có dữ liệu doanh thu.")
 
-# ==========================================
-# 9. TRANG LỊCH SỬ HÓA ĐƠN
-# ==========================================
+# ============================================
+# 11. INVOICE HISTORY PAGE
+# ============================================
 
 elif page == "📜 Lịch sử hóa đơn":
 
-    st.subheader("📜 LỊCH SỬ HÓA ĐƠN")
+    st.title("📜 LỊCH SỬ HÓA ĐƠN")
 
     invoices = st.session_state.invoices
 
     if invoices:
 
-        invoice_table = pd.DataFrame([
+        history_df = pd.DataFrame([
             {
                 "Mã hóa đơn": inv["Mã hóa đơn"],
                 "Thời gian": inv["Thời gian"],
-                "Tổng tiền": inv["Tổng tiền"],
-                "Số sản phẩm": sum(
-                    item["Số lượng"] for item in inv["Sản phẩm"]
-                )
+                "Khách hàng": inv["Khách hàng"],
+                "Phương thức": inv["Phương thức"],
+                "Tổng tiền": inv["Tổng tiền"]
             }
             for inv in invoices
         ])
 
         st.dataframe(
-            invoice_table,
+            history_df,
             use_container_width=True,
             hide_index=True
         )
 
         selected_invoice = st.selectbox(
-            "Chọn hóa đơn để xem chi tiết",
+            "Chọn hóa đơn cần xem",
             [inv["Mã hóa đơn"] for inv in invoices]
         )
 
         detail = next(
-            inv for inv in invoices
+            inv
+            for inv in invoices
             if inv["Mã hóa đơn"] == selected_invoice
         )
 
         st.divider()
 
-        st.write(f"**Mã hóa đơn:** {detail['Mã hóa đơn']}")
+        st.subheader("CHI TIẾT HÓA ĐƠN")
+
+        st.write(f"**Mã:** {detail['Mã hóa đơn']}")
         st.write(f"**Thời gian:** {detail['Thời gian']}")
+        st.write(f"**Khách hàng:** {detail['Khách hàng']}")
+        st.write(f"**Số điện thoại:** {detail['Số điện thoại']}")
 
         st.dataframe(
             pd.DataFrame(detail["Sản phẩm"]).drop(
-                columns=["Mã món"]
+                columns=["id"]
             ),
             use_container_width=True,
             hide_index=True
@@ -565,20 +894,25 @@ elif page == "📜 Lịch sử hóa đơn":
 
         st.metric(
             "Tổng thanh toán",
-            f"{detail['Tổng tiền']:,.0f} VNĐ"
+            f"{detail['Tổng tiền']:,} VNĐ"
         )
 
     else:
 
         st.info("Chưa có hóa đơn nào được thanh toán.")
 
-# ==========================================
-# 10. FOOTER
-# ==========================================
+# ============================================
+# 12. FOOTER
+# ============================================
 
 st.divider()
 
 st.markdown(
-    "<center>🧋 HAPPY MILK TEA - THANK YOU!</center>",
+    """
+    <div style="text-align:center;color:#94694D">
+        🧋 <b>HAPPY MILK TEA</b><br>
+        Cảm ơn quý khách đã ủng hộ!
+    </div>
+    """,
     unsafe_allow_html=True
 )
