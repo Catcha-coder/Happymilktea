@@ -3,6 +3,7 @@ import streamlit as st
 import pandas as pd
 import os
 import uuid
+import sqlite3
 from datetime import datetime
 
 # ============================================
@@ -194,6 +195,204 @@ SIZE_PRICE = {
     "XL": 10000
 }
 
+
+# ============================================
+# 5. INVENTORY CONFIGURATION
+# ============================================
+
+DB_PATH = "happymilktea_inventory.db"
+
+# Initial demo stock. The database is seeded only when an ingredient
+# does not already exist, so restarting the app will not reset stock.
+INITIAL_INVENTORY = [
+    ("Trà đen", 5000, "g", 500, 120),
+    ("Bột sữa", 5000, "g", 500, 180),
+    ("Đường", 5000, "g", 500, 25),
+    ("Trân châu đen", 3000, "phần", 300, 800),
+    ("Trân châu trắng", 2000, "phần", 200, 900),
+    ("Bột matcha", 1000, "g", 150, 650),
+    ("Bột cacao", 1200, "g", 150, 250),
+    ("Bột khoai môn", 1500, "g", 200, 220),
+    ("Trà ô long", 3000, "g", 300, 160),
+    ("Syrup đào", 3000, "ml", 300, 90),
+    ("Syrup vải", 3000, "ml", 300, 95),
+    ("Syrup chanh", 2500, "ml", 250, 70),
+    ("Syrup dâu", 3000, "ml", 300, 100),
+    ("Syrup đường đen", 3000, "ml", 300, 110),
+    ("Pudding", 300, "phần", 30, 1200),
+    ("Thạch phô mai", 300, "phần", 30, 1600),
+    ("Kem cheese", 300, "phần", 30, 2200),
+    ("Flan", 300, "phần", 30, 1800),
+    ("Thạch trái cây", 300, "phần", 30, 1000),
+    ("Ly nhựa", 2000, "cái", 200, 700),
+]
+
+# Ingredient consumption for one size-M drink. Values are illustrative
+# operating assumptions and can be adjusted to match the shop's recipes.
+DRINK_RECIPES = {
+    "Trà sữa truyền thống": {"Trà đen": 8, "Bột sữa": 25, "Đường": 15},
+    "Trà sữa trân châu đường đen": {
+        "Trà đen": 8, "Bột sữa": 25, "Đường": 10,
+        "Syrup đường đen": 20, "Trân châu đen": 1
+    },
+    "Trà sữa matcha": {"Bột matcha": 8, "Bột sữa": 25, "Đường": 15},
+    "Trà sữa socola": {"Bột cacao": 10, "Bột sữa": 25, "Đường": 15},
+    "Trà sữa khoai môn": {"Bột khoai môn": 20, "Bột sữa": 25, "Đường": 15},
+    "Trà sữa ô long": {"Trà ô long": 8, "Bột sữa": 25, "Đường": 15},
+    "Trà đào": {"Trà đen": 8, "Syrup đào": 25, "Đường": 10},
+    "Trà vải": {"Trà đen": 8, "Syrup vải": 25, "Đường": 10},
+    "Trà chanh": {"Trà đen": 8, "Syrup chanh": 20, "Đường": 10},
+    "Trà dâu": {"Trà đen": 8, "Syrup dâu": 25, "Đường": 10},
+}
+
+TOPPING_INVENTORY = {
+    "Trân châu đen": "Trân châu đen",
+    "Trân châu trắng": "Trân châu trắng",
+    "Pudding": "Pudding",
+    "Thạch phô mai": "Thạch phô mai",
+    "Kem cheese": "Kem cheese",
+    "Flan": "Flan",
+    "Thạch trái cây": "Thạch trái cây",
+}
+
+SIZE_CONSUMPTION_FACTOR = {"M": 1.0, "L": 1.2, "XL": 1.4}
+
+
+def get_db_connection():
+    conn = sqlite3.connect(DB_PATH, timeout=20)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def initialize_inventory_db():
+    with get_db_connection() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS inventory (
+                ingredient TEXT PRIMARY KEY,
+                quantity REAL NOT NULL DEFAULT 0,
+                unit TEXT NOT NULL,
+                min_stock REAL NOT NULL DEFAULT 0,
+                unit_cost REAL NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS stock_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                ingredient TEXT NOT NULL,
+                movement_type TEXT NOT NULL,
+                quantity_change REAL NOT NULL,
+                note TEXT
+            )
+        """)
+        for ingredient, quantity, unit, min_stock, unit_cost in INITIAL_INVENTORY:
+            conn.execute("""
+                INSERT OR IGNORE INTO inventory
+                (ingredient, quantity, unit, min_stock, unit_cost, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                ingredient, quantity, unit, min_stock, unit_cost,
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            ))
+
+
+def get_inventory_rows():
+    with get_db_connection() as conn:
+        return conn.execute("""
+            SELECT ingredient, quantity, unit, min_stock, unit_cost, updated_at
+            FROM inventory ORDER BY ingredient
+        """).fetchall()
+
+
+def calculate_required_stock(cart_items):
+    required = {}
+    for item in cart_items:
+        drink = item["Tên món"]
+        size_factor = SIZE_CONSUMPTION_FACTOR.get(item["Size"], 1.0)
+        quantity = int(item["Số lượng"])
+
+        for ingredient, amount in DRINK_RECIPES.get(drink, {}).items():
+            required[ingredient] = required.get(ingredient, 0) + amount * size_factor * quantity
+
+        # One serving of cup per drink.
+        required["Ly nhựa"] = required.get("Ly nhựa", 0) + quantity
+
+        topping_text = item.get("Topping", "Không")
+        if topping_text and topping_text != "Không":
+            for topping in [x.strip() for x in topping_text.split(",") if x.strip()]:
+                ingredient = TOPPING_INVENTORY.get(topping)
+                if ingredient:
+                    required[ingredient] = required.get(ingredient, 0) + quantity
+
+    return {name: round(amount, 2) for name, amount in required.items()}
+
+
+def get_stock_shortages(required):
+    stock = {row["ingredient"]: row["quantity"] for row in get_inventory_rows()}
+    return {
+        name: (amount, stock.get(name, 0))
+        for name, amount in required.items()
+        if stock.get(name, 0) < amount
+    }
+
+
+def deduct_inventory(required, reference):
+    # Check and deduct all ingredients in one transaction.
+    with get_db_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for ingredient, amount in required.items():
+            row = conn.execute(
+                "SELECT quantity FROM inventory WHERE ingredient = ?",
+                (ingredient,)
+            ).fetchone()
+            available = row["quantity"] if row else 0
+            if available < amount:
+                raise ValueError(
+                    f"{ingredient}: cần {amount:g}, hiện còn {available:g}"
+                )
+
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for ingredient, amount in required.items():
+            conn.execute("""
+                UPDATE inventory
+                SET quantity = quantity - ?, updated_at = ?
+                WHERE ingredient = ?
+            """, (amount, now, ingredient))
+            conn.execute("""
+                INSERT INTO stock_movements
+                (created_at, ingredient, movement_type, quantity_change, note)
+                VALUES (?, ?, ?, ?, ?)
+            """, (now, ingredient, "Xuất bán", -amount, reference))
+
+
+def add_stock_movement(ingredient, amount, movement_type, note):
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT quantity FROM inventory WHERE ingredient = ?",
+            (ingredient,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("Không tìm thấy nguyên liệu trong kho.")
+
+        new_quantity = row["quantity"] + amount
+        if new_quantity < 0:
+            raise ValueError("Số lượng điều chỉnh không thể làm tồn kho âm.")
+
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute("""
+            UPDATE inventory SET quantity = ?, updated_at = ?
+            WHERE ingredient = ?
+        """, (new_quantity, now, ingredient))
+        conn.execute("""
+            INSERT INTO stock_movements
+            (created_at, ingredient, movement_type, quantity_change, note)
+            VALUES (?, ?, ?, ?, ?)
+        """, (now, ingredient, movement_type, amount, note))
+
+
+initialize_inventory_db()
+
 # ============================================
 # 5. SESSION STATE
 # ============================================
@@ -302,6 +501,7 @@ page = st.sidebar.radio(
     "CHỨC NĂNG",
     [
         "🛒 Bán hàng",
+        "📦 Quản lý kho",
         "📊 Doanh thu",
         "📜 Lịch sử hóa đơn"
     ]
@@ -687,36 +887,56 @@ if page == "🛒 Bán hàng":
 
             else:
 
-                st.session_state.order_counter += 1
+                required_stock = calculate_required_stock(st.session_state.cart)
+                shortages = get_stock_shortages(required_stock)
 
-                invoice = {
-                    "Mã hóa đơn": (
-                        f"HD{st.session_state.order_counter:04d}"
-                    ),
-                    "Thời gian": datetime.now().strftime(
-                        "%d/%m/%Y %H:%M:%S"
-                    ),
-                    "Khách hàng": customer_name or "Khách lẻ",
-                    "Số điện thoại": customer_phone or "Không có",
-                    "Phương thức": payment_method,
-                    "Sản phẩm": st.session_state.cart.copy(),
-                    "Tạm tính": subtotal,
-                    "Giảm giá": discount,
-                    "VAT": vat,
-                    "Tổng tiền": final_total,
-                    "Khách đưa": customer_money,
-                    "Tiền thối": change
-                }
+                if shortages:
+                    st.error("Không đủ nguyên liệu để hoàn tất đơn hàng:")
+                    for ingredient, (needed, available) in shortages.items():
+                        st.write(
+                            f"- **{ingredient}**: cần {needed:g}, "
+                            f"hiện còn {available:g}"
+                        )
+                else:
+                    invoice_code_preview = (
+                        f"HD{st.session_state.order_counter + 1:04d}"
+                    )
+                    try:
+                        deduct_inventory(required_stock, invoice_code_preview)
+                    except ValueError as error:
+                        st.error(f"Không thể xuất kho: {error}")
+                        st.stop()
 
-                st.session_state.invoices.append(invoice)
+                    st.session_state.order_counter += 1
 
-                st.session_state.last_invoice = invoice
+                    invoice = {
+                        "Mã hóa đơn": (
+                            f"HD{st.session_state.order_counter:04d}"
+                        ),
+                        "Thời gian": datetime.now().strftime(
+                            "%d/%m/%Y %H:%M:%S"
+                        ),
+                        "Khách hàng": customer_name or "Khách lẻ",
+                        "Số điện thoại": customer_phone or "Không có",
+                        "Phương thức": payment_method,
+                        "Sản phẩm": st.session_state.cart.copy(),
+                        "Tạm tính": subtotal,
+                        "Giảm giá": discount,
+                        "VAT": vat,
+                        "Tổng tiền": final_total,
+                        "Khách đưa": customer_money,
+                        "Tiền thối": change
+                    }
 
-                st.session_state.cart = []
+                    st.session_state.invoices.append(invoice)
 
-                st.success("Thanh toán thành công!")
+                    st.session_state.last_invoice = invoice
 
-                st.rerun()
+                    st.session_state.cart = []
+
+                    st.success("Thanh toán thành công!")
+
+                    st.rerun()
 
     else:
 
@@ -780,7 +1000,166 @@ Tiền thối: {inv['Tiền thối']:,} VNĐ
         )
 
 # ============================================
-# 10. REVENUE PAGE
+# 10. INVENTORY MANAGEMENT PAGE
+# ============================================
+
+elif page == "📦 Quản lý kho":
+
+    st.title("📦 QUẢN LÝ KHO NGUYÊN LIỆU")
+    st.caption(
+        "Theo dõi tồn kho, cảnh báo nguyên liệu sắp hết và ghi nhận nhập/xuất kho."
+    )
+
+    inventory_rows = get_inventory_rows()
+    inventory_df = pd.DataFrame([dict(row) for row in inventory_rows])
+
+    total_skus = len(inventory_df)
+    low_stock_df = inventory_df[
+        inventory_df["quantity"] <= inventory_df["min_stock"]
+    ]
+    inventory_value = (
+        inventory_df["quantity"] * inventory_df["unit_cost"]
+    ).sum()
+
+    metric1, metric2, metric3 = st.columns(3)
+    metric1.metric("Mặt hàng nguyên liệu", f"{total_skus}")
+    metric2.metric("Cần nhập thêm", f"{len(low_stock_df)}")
+    metric3.metric("Giá trị tồn kho ước tính", f"{inventory_value:,.0f} VNĐ")
+
+    st.divider()
+
+    tab_overview, tab_action, tab_history = st.tabs(
+        ["📋 Tồn kho hiện tại", "➕ Nhập / điều chỉnh kho", "🔄 Lịch sử kho"]
+    )
+
+    with tab_overview:
+        st.subheader("Danh sách nguyên liệu")
+        display_df = inventory_df.rename(columns={
+            "ingredient": "Nguyên liệu",
+            "quantity": "Tồn kho",
+            "unit": "Đơn vị",
+            "min_stock": "Mức tồn tối thiểu",
+            "unit_cost": "Giá vốn / đơn vị",
+            "updated_at": "Cập nhật lần cuối"
+        }).copy()
+        display_df["Trạng thái"] = display_df.apply(
+            lambda row: "⚠️ Sắp hết" if row["Tồn kho"] <= row["Mức tồn tối thiểu"] else "🟢 Đủ hàng",
+            axis=1
+        )
+        st.dataframe(
+            display_df[
+                ["Nguyên liệu", "Tồn kho", "Đơn vị", "Mức tồn tối thiểu",
+                 "Giá vốn / đơn vị", "Trạng thái", "Cập nhật lần cuối"]
+            ],
+            use_container_width=True,
+            hide_index=True
+        )
+
+        if not low_stock_df.empty:
+            st.warning("Các nguyên liệu đã chạm hoặc thấp hơn mức tồn tối thiểu:")
+            st.dataframe(
+                low_stock_df[["ingredient", "quantity", "unit", "min_stock"]]
+                .rename(columns={
+                    "ingredient": "Nguyên liệu",
+                    "quantity": "Tồn kho",
+                    "unit": "Đơn vị",
+                    "min_stock": "Mức tối thiểu"
+                }),
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.success("Tất cả nguyên liệu đang trên mức tồn tối thiểu.")
+
+        st.download_button(
+            "📥 Xuất báo cáo tồn kho CSV",
+            data=display_df.to_csv(index=False).encode("utf-8-sig"),
+            file_name="happy_milk_tea_ton_kho.csv",
+            mime="text/csv"
+        )
+
+    with tab_action:
+        st.subheader("Ghi nhận biến động kho")
+        ingredient_options = {
+            row["ingredient"]: row for row in inventory_rows
+        }
+        with st.form("inventory_movement_form"):
+            selected_ingredient = st.selectbox(
+                "Chọn nguyên liệu",
+                list(ingredient_options.keys())
+            )
+            action_type = st.selectbox(
+                "Loại giao dịch",
+                ["Nhập hàng", "Điều chỉnh tăng", "Điều chỉnh giảm"]
+            )
+            movement_amount = st.number_input(
+                "Số lượng",
+                min_value=0.01,
+                value=1.0,
+                step=1.0
+            )
+            movement_note = st.text_input(
+                "Ghi chú",
+                placeholder="Ví dụ: Nhập hàng từ nhà cung cấp..."
+            )
+            submitted = st.form_submit_button("LƯU GIAO DỊCH KHO")
+
+        if submitted:
+            signed_amount = (
+                -movement_amount
+                if action_type == "Điều chỉnh giảm"
+                else movement_amount
+            )
+            try:
+                add_stock_movement(
+                    selected_ingredient,
+                    signed_amount,
+                    action_type,
+                    movement_note or "Cập nhật thủ công"
+                )
+                st.success(
+                    f"Đã cập nhật {selected_ingredient}: "
+                    f"{signed_amount:+g} {ingredient_options[selected_ingredient]['unit']}."
+                )
+                st.rerun()
+            except ValueError as error:
+                st.error(str(error))
+
+        st.info(
+            "Ghi chú: 'Nhập hàng' và 'Điều chỉnh tăng' làm tăng tồn kho; "
+            "'Điều chỉnh giảm' làm giảm tồn kho."
+        )
+
+    with tab_history:
+        st.subheader("Lịch sử nhập / xuất / điều chỉnh")
+        with get_db_connection() as conn:
+            movements = conn.execute("""
+                SELECT created_at, ingredient, movement_type,
+                       quantity_change, note
+                FROM stock_movements
+                ORDER BY id DESC
+                LIMIT 300
+            """).fetchall()
+
+        if movements:
+            movement_df = pd.DataFrame([dict(row) for row in movements])
+            movement_df = movement_df.rename(columns={
+                "created_at": "Thời gian",
+                "ingredient": "Nguyên liệu",
+                "movement_type": "Loại giao dịch",
+                "quantity_change": "Thay đổi",
+                "note": "Ghi chú"
+            })
+            st.dataframe(
+                movement_df,
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.info("Chưa có giao dịch kho nào.")
+
+# ============================================
+# 11. REVENUE PAGE
 # ============================================
 
 elif page == "📊 Doanh thu":
@@ -859,7 +1238,7 @@ elif page == "📊 Doanh thu":
         st.info("Chưa có dữ liệu doanh thu.")
 
 # ============================================
-# 11. INVOICE HISTORY PAGE
+# 12. INVOICE HISTORY PAGE
 # ============================================
 
 elif page == "📜 Lịch sử hóa đơn":
@@ -925,7 +1304,7 @@ elif page == "📜 Lịch sử hóa đơn":
         st.info("Chưa có hóa đơn nào được thanh toán.")
 
 # ============================================
-# 12. FOOTER
+# 13. FOOTER
 # ============================================
 
 st.divider()
