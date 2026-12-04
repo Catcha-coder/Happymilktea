@@ -5,6 +5,10 @@ import os
 import uuid
 import sqlite3
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
+# Múi giờ Việt Nam (UTC+7)
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 # ============================================
 # 1. PAGE CONFIGURATION
@@ -293,7 +297,7 @@ def initialize_inventory_db():
                 VALUES (?, ?, ?, ?, ?, ?)
             """, (
                 ingredient, quantity, unit, min_stock, unit_cost,
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
             ))
 
 
@@ -352,7 +356,7 @@ def deduct_inventory(required, reference):
                     f"{ingredient}: cần {amount:g}, hiện còn {available:g}"
                 )
 
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
         for ingredient, amount in required.items():
             conn.execute("""
                 UPDATE inventory
@@ -379,7 +383,7 @@ def add_stock_movement(ingredient, amount, movement_type, note):
         if new_quantity < 0:
             raise ValueError("Số lượng điều chỉnh không thể làm tồn kho âm.")
 
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
         conn.execute("""
             UPDATE inventory SET quantity = ?, updated_at = ?
             WHERE ingredient = ?
@@ -913,7 +917,7 @@ if page == "🛒 Bán hàng":
                         "Mã hóa đơn": (
                             f"HD{st.session_state.order_counter:04d}"
                         ),
-                        "Thời gian": datetime.now().strftime(
+                        "Thời gian": datetime.now(VN_TZ).strftime(
                             "%d/%m/%Y %H:%M:%S"
                         ),
                         "Khách hàng": customer_name or "Khách lẻ",
