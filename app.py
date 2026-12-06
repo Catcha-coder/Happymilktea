@@ -4,6 +4,7 @@ import pandas as pd
 import os
 import uuid
 import sqlite3
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -290,6 +291,15 @@ def initialize_inventory_db():
                 note TEXT
             )
         """)
+        # Persist completed sales independently from Streamlit session_state.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales_invoices (
+                invoice_code TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                total REAL NOT NULL,
+                payload TEXT NOT NULL
+            )
+        """)
         for ingredient, quantity, unit, min_stock, unit_cost in INITIAL_INVENTORY:
             conn.execute("""
                 INSERT OR IGNORE INTO inventory
@@ -299,6 +309,42 @@ def initialize_inventory_db():
                 ingredient, quantity, unit, min_stock, unit_cost,
                 datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
             ))
+
+
+def save_invoice(invoice):
+    """Save a completed invoice permanently in SQLite."""
+    with get_db_connection() as conn:
+        conn.execute("""
+            INSERT INTO sales_invoices (invoice_code, created_at, total, payload)
+            VALUES (?, ?, ?, ?)
+        """, (
+            invoice["Mã hóa đơn"],
+            invoice["Thời gian"],
+            float(invoice["Tổng tiền"]),
+            json.dumps(invoice, ensure_ascii=False)
+        ))
+
+
+def load_saved_invoices():
+    """Load invoices in their original order for revenue and history pages."""
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            "SELECT payload FROM sales_invoices ORDER BY rowid ASC"
+        ).fetchall()
+    return [json.loads(row["payload"]) for row in rows]
+
+
+def get_latest_invoice_number():
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT invoice_code FROM sales_invoices ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        return 0
+    try:
+        return int(row["invoice_code"].replace("HD", ""))
+    except (TypeError, ValueError):
+        return 0
 
 
 def get_inventory_rows():
@@ -404,11 +450,12 @@ initialize_inventory_db()
 if "cart" not in st.session_state:
     st.session_state.cart = []
 
-if "invoices" not in st.session_state:
-    st.session_state.invoices = []
-
-if "last_invoice" not in st.session_state:
-    st.session_state.last_invoice = None
+# SQLite is the source of truth for completed invoices. Reloading the browser
+# or rerunning the Streamlit app will therefore not erase sales history.
+st.session_state.invoices = load_saved_invoices()
+st.session_state.last_invoice = (
+    st.session_state.invoices[-1] if st.session_state.invoices else None
+)
 
 if "selected_drink" not in st.session_state:
     st.session_state.selected_drink = None
@@ -416,8 +463,7 @@ if "selected_drink" not in st.session_state:
 if "selected_toppings" not in st.session_state:
     st.session_state.selected_toppings = []
 
-if "order_counter" not in st.session_state:
-    st.session_state.order_counter = 0
+st.session_state.order_counter = get_latest_invoice_number()
 
 
 # Add the currently configured drink to the cart.
@@ -932,8 +978,14 @@ if page == "🛒 Bán hàng":
                         "Tiền thối": change
                     }
 
-                    st.session_state.invoices.append(invoice)
+                    # Save first, so the invoice survives page refreshes and reruns.
+                    try:
+                        save_invoice(invoice)
+                    except sqlite3.Error as error:
+                        st.error(f"Không thể lưu hóa đơn vào cơ sở dữ liệu: {error}")
+                        st.stop()
 
+                    st.session_state.invoices = load_saved_invoices()
                     st.session_state.last_invoice = invoice
 
                     st.session_state.cart = []
