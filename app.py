@@ -355,6 +355,89 @@ def get_inventory_rows():
         """).fetchall()
 
 
+def get_unit_cost_map():
+    """Return the latest ingredient cost per stock unit, in VND."""
+    return {
+        row["ingredient"]: float(row["unit_cost"])
+        for row in get_inventory_rows()
+    }
+
+
+def update_ingredient_unit_cost(ingredient, unit_cost):
+    if unit_cost < 0:
+        raise ValueError("Giá vốn không thể âm.")
+    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    with get_db_connection() as conn:
+        cursor = conn.execute("""
+            UPDATE inventory
+            SET unit_cost = ?, updated_at = ?
+            WHERE ingredient = ?
+        """, (float(unit_cost), now, ingredient))
+        if cursor.rowcount == 0:
+            raise ValueError("Không tìm thấy nguyên liệu.")
+
+
+def calculate_item_cost(item, unit_costs=None):
+    """Estimate cost for one cart line using recipe quantities and stock costs."""
+    if unit_costs is None:
+        unit_costs = get_unit_cost_map()
+
+    drink = item["Tên món"]
+    size_factor = SIZE_CONSUMPTION_FACTOR.get(item.get("Size", "M"), 1.0)
+    quantity = int(item.get("Số lượng", 1))
+
+    cost_per_cup = sum(
+        amount * size_factor * unit_costs.get(ingredient, 0.0)
+        for ingredient, amount in DRINK_RECIPES.get(drink, {}).items()
+    )
+    # One plastic cup per serving.
+    cost_per_cup += unit_costs.get("Ly nhựa", 0.0)
+
+    topping_text = item.get("Topping", "Không")
+    if topping_text and topping_text != "Không":
+        for topping in [x.strip() for x in topping_text.split(",") if x.strip()]:
+            ingredient = TOPPING_INVENTORY.get(topping)
+            if ingredient:
+                cost_per_cup += unit_costs.get(ingredient, 0.0)
+
+    total_cost = round(cost_per_cup * quantity)
+    return round(cost_per_cup), total_cost
+
+
+def build_profit_rows(invoice):
+    """Build per-product gross-profit rows; legacy invoices use current-cost estimates."""
+    rows = []
+    items = invoice.get("Sản phẩm", [])
+    subtotal = sum(float(item.get("Thành tiền", 0)) for item in items)
+    discount = float(invoice.get("Giảm giá", 0))
+    unit_costs = get_unit_cost_map()
+
+    for item in items:
+        line_revenue = float(item.get("Thành tiền", 0))
+        allocated_discount = (discount * line_revenue / subtotal) if subtotal else 0
+        net_revenue = round(line_revenue - allocated_discount)
+
+        if "Tổng giá vốn" in item:
+            total_cost = float(item["Tổng giá vốn"])
+            cost_per_cup = float(item.get("Giá vốn / ly", 0))
+        else:
+            cost_per_cup, total_cost = calculate_item_cost(item, unit_costs)
+
+        gross_profit = round(net_revenue - total_cost)
+        rows.append({
+            "Tên món": item.get("Tên món", ""),
+            "Size": item.get("Size", ""),
+            "Số lượng": int(item.get("Số lượng", 0)),
+            "Doanh thu sau giảm giá": net_revenue,
+            "Giá vốn / ly": round(cost_per_cup),
+            "Tổng giá vốn": round(total_cost),
+            "Lợi nhuận gộp": gross_profit,
+            "Biên lợi nhuận (%)": round(gross_profit / net_revenue * 100, 1) if net_revenue else 0,
+            "Ghi chú": "" if "Tổng giá vốn" in item else "Ước tính theo giá vốn hiện tại"
+        })
+    return rows
+
+
 def calculate_required_stock(cart_items):
     required = {}
     for item in cart_items:
@@ -552,6 +635,7 @@ page = st.sidebar.radio(
     [
         "🛒 Bán hàng",
         "📦 Quản lý kho",
+        "💹 Giá vốn & lợi nhuận",
         "📊 Doanh thu",
         "📜 Lịch sử hóa đơn"
     ]
@@ -959,6 +1043,19 @@ if page == "🛒 Bán hàng":
 
                     st.session_state.order_counter += 1
 
+                    # Snapshot recipe cost at the time of sale so later ingredient
+                    # cost changes do not rewrite the profit of old invoices.
+                    invoice_items = []
+                    cost_map_at_sale = get_unit_cost_map()
+                    for cart_item in st.session_state.cart:
+                        saved_item = cart_item.copy()
+                        cost_per_cup, total_cost = calculate_item_cost(
+                            saved_item, cost_map_at_sale
+                        )
+                        saved_item["Giá vốn / ly"] = cost_per_cup
+                        saved_item["Tổng giá vốn"] = total_cost
+                        invoice_items.append(saved_item)
+
                     invoice = {
                         "Mã hóa đơn": (
                             f"HD{st.session_state.order_counter:04d}"
@@ -969,10 +1066,11 @@ if page == "🛒 Bán hàng":
                         "Khách hàng": customer_name or "Khách lẻ",
                         "Số điện thoại": customer_phone or "Không có",
                         "Phương thức": payment_method,
-                        "Sản phẩm": st.session_state.cart.copy(),
+                        "Sản phẩm": invoice_items,
                         "Tạm tính": subtotal,
                         "Giảm giá": discount,
                         "VAT": vat,
+                        "Tổng giá vốn": sum(item["Tổng giá vốn"] for item in invoice_items),
                         "Tổng tiền": final_total,
                         "Khách đưa": customer_money,
                         "Tiền thối": change
@@ -1215,7 +1313,127 @@ elif page == "📦 Quản lý kho":
             st.info("Chưa có giao dịch kho nào.")
 
 # ============================================
-# 11. REVENUE PAGE
+# 11. COST & PROFIT MANAGEMENT PAGE
+# ============================================
+
+elif page == "💹 Giá vốn & lợi nhuận":
+
+    st.title("💹 QUẢN LÝ GIÁ VỐN & LỢI NHUẬN")
+    st.caption(
+        "Giá vốn được tính từ định lượng công thức, topping, ly nhựa và đơn giá nguyên liệu trong kho."
+    )
+
+    inventory_rows = get_inventory_rows()
+    ingredient_names = [row["ingredient"] for row in inventory_rows]
+    current_costs = {row["ingredient"]: float(row["unit_cost"]) for row in inventory_rows}
+
+    st.subheader("⚙️ Cập nhật giá vốn nguyên liệu")
+    st.write(
+        "Đơn giá bên dưới là giá mua cho một đơn vị tồn kho (g, ml, phần hoặc cái). "
+        "Thay đổi sẽ áp dụng cho các đơn hàng phát sinh sau thời điểm cập nhật."
+    )
+    selected_cost_ingredient = st.selectbox(
+        "Chọn nguyên liệu", ingredient_names, key="cost_ingredient_select"
+    )
+    new_unit_cost = st.number_input(
+        "Giá vốn mới / đơn vị (VNĐ)",
+        min_value=0.0,
+        value=float(current_costs.get(selected_cost_ingredient, 0)),
+        step=100.0,
+        key=f"cost_value_{selected_cost_ingredient}"
+    )
+    if st.button("LƯU GIÁ VỐN", key="save_ingredient_cost"):
+        try:
+            update_ingredient_unit_cost(selected_cost_ingredient, new_unit_cost)
+            st.success(f"Đã cập nhật giá vốn {selected_cost_ingredient}.")
+            st.rerun()
+        except ValueError as error:
+            st.error(str(error))
+
+    cost_table = pd.DataFrame([
+        {
+            "Nguyên liệu": row["ingredient"],
+            "Đơn vị": row["unit"],
+            "Giá vốn / đơn vị (VNĐ)": row["unit_cost"]
+        }
+        for row in get_inventory_rows()
+    ])
+    st.dataframe(cost_table, use_container_width=True, hide_index=True)
+
+    st.divider()
+    st.subheader("📈 Lợi nhuận theo từng món")
+    saved_invoices = load_saved_invoices()
+    if saved_invoices:
+        all_profit_rows = []
+        for saved_invoice in saved_invoices:
+            for profit_row in build_profit_rows(saved_invoice):
+                profit_row["Mã hóa đơn"] = saved_invoice["Mã hóa đơn"]
+                profit_row["Thời gian"] = saved_invoice["Thời gian"]
+                all_profit_rows.append(profit_row)
+
+        profit_df = pd.DataFrame(all_profit_rows)
+        if not profit_df.empty:
+            product_summary = profit_df.groupby("Tên món", as_index=False).agg(
+                {"Số lượng": "sum", "Doanh thu sau giảm giá": "sum",
+                 "Tổng giá vốn": "sum", "Lợi nhuận gộp": "sum"}
+            )
+            revenue_denominator = product_summary["Doanh thu sau giảm giá"].where(
+                product_summary["Doanh thu sau giảm giá"] != 0
+            )
+            product_summary["Biên lợi nhuận (%)"] = (
+                product_summary["Lợi nhuận gộp"] / revenue_denominator * 100
+            ).fillna(0).round(1)
+            product_summary = product_summary.sort_values(
+                "Lợi nhuận gộp", ascending=False
+            )
+
+            total_net_revenue = int(profit_df["Doanh thu sau giảm giá"].sum())
+            total_cogs = int(profit_df["Tổng giá vốn"].sum())
+            total_profit = int(profit_df["Lợi nhuận gộp"].sum())
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Doanh thu sau giảm giá", f"{total_net_revenue:,} VNĐ")
+            m2.metric("Tổng giá vốn", f"{total_cogs:,} VNĐ")
+            m3.metric("Lợi nhuận gộp", f"{total_profit:,} VNĐ")
+
+            st.dataframe(
+                product_summary.rename(columns={
+                    "Tên món": "Sản phẩm",
+                    "Số lượng": "Số ly bán",
+                    "Doanh thu sau giảm giá": "Doanh thu (VNĐ)",
+                    "Tổng giá vốn": "Giá vốn (VNĐ)",
+                    "Lợi nhuận gộp": "Lợi nhuận (VNĐ)"
+                }),
+                use_container_width=True,
+                hide_index=True
+            )
+            st.subheader("Chi tiết giá vốn và lợi nhuận theo dòng hóa đơn")
+            st.dataframe(
+                profit_df[["Mã hóa đơn", "Thời gian", "Tên món", "Size", "Số lượng",
+                           "Doanh thu sau giảm giá", "Giá vốn / ly", "Tổng giá vốn",
+                           "Lợi nhuận gộp", "Biên lợi nhuận (%)", "Ghi chú"]],
+                use_container_width=True,
+                hide_index=True
+            )
+            st.download_button(
+                "📥 Xuất báo cáo giá vốn & lợi nhuận CSV",
+                data=profit_df.to_csv(index=False).encode("utf-8-sig"),
+                file_name="happy_milk_tea_gia_von_loi_nhuan.csv",
+                mime="text/csv"
+            )
+        else:
+            st.info("Chưa có dữ liệu sản phẩm để tính lợi nhuận.")
+    else:
+        st.info("Chưa có hóa đơn. Hãy phát sinh đơn hàng để xem báo cáo lợi nhuận.")
+
+    st.info(
+        "Lưu ý: Các hóa đơn được tạo trước khi có chức năng giá vốn sẽ được ước tính "
+        "bằng đơn giá nguyên liệu hiện tại. Hóa đơn mới lưu lại giá vốn tại thời điểm bán. "
+        "Đây là lợi nhuận gộp theo nguyên liệu trực tiếp, chưa trừ tiền thuê mặt bằng, "
+        "nhân công, điện nước và các chi phí vận hành khác."
+    )
+
+# ============================================
+# 12. REVENUE PAGE
 # ============================================
 
 elif page == "📊 Doanh thu":
@@ -1238,6 +1456,11 @@ elif page == "📊 Doanh thu":
             for inv in invoices
             for item in inv["Sản phẩm"]
         )
+        all_profit_rows = [
+            row for inv in invoices for row in build_profit_rows(inv)
+        ]
+        total_cogs = sum(row["Tổng giá vốn"] for row in all_profit_rows)
+        total_gross_profit = sum(row["Lợi nhuận gộp"] for row in all_profit_rows)
 
         col1, col2, col3 = st.columns(3)
 
@@ -1255,6 +1478,10 @@ elif page == "📊 Doanh thu":
             "Tổng số ly",
             total_products
         )
+
+        profit_col1, profit_col2 = st.columns(2)
+        profit_col1.metric("Giá vốn nguyên liệu", f"{total_cogs:,.0f} VNĐ")
+        profit_col2.metric("Lợi nhuận gộp ước tính", f"{total_gross_profit:,.0f} VNĐ")
 
         revenue_df = pd.DataFrame([
             {
