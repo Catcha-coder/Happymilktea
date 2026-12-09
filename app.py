@@ -1,6 +1,5 @@
 
 import streamlit as st
-st.image("anhnentrasua.jpg")
 import pandas as pd
 import os
 import uuid
