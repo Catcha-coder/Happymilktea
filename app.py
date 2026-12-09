@@ -5,6 +5,7 @@ import os
 import uuid
 import sqlite3
 import json
+import hmac
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -625,34 +626,217 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ============================================
-# 8. SIDEBAR
+# 8. ROLE-BASED ACCESS
+# ============================================
+
+def get_admin_credentials():
+    """Read admin credentials from Streamlit secrets or environment variables."""
+    username = os.environ.get("HMT_ADMIN_USERNAME")
+    password = os.environ.get("HMT_ADMIN_PASSWORD")
+    try:
+        username = username or st.secrets.get("ADMIN_USERNAME")
+        password = password or st.secrets.get("ADMIN_PASSWORD")
+    except Exception:
+        # Secrets may not be configured during local development.
+        pass
+    return username, password
+
+
+if "user_role" not in st.session_state:
+    st.session_state.user_role = None
+
+if st.session_state.user_role is None:
+    st.subheader("🔐 Đăng nhập Happy Milk Tea")
+    role_choice = st.radio(
+        "Bạn muốn truy cập với tư cách:",
+        ["Khách hàng", "Quản trị viên"],
+        horizontal=True,
+        key="entry_role_choice"
+    )
+    if role_choice == "Khách hàng":
+        st.write("Xem menu, tùy chỉnh đồ uống và gửi đơn đặt hàng.")
+        if st.button("Tiếp tục với tư cách khách hàng", type="primary"):
+            st.session_state.user_role = "customer"
+            st.rerun()
+    else:
+        st.write("Khu vực quản trị dành cho chủ cửa hàng và nhân viên được cấp quyền.")
+        admin_username, admin_password = get_admin_credentials()
+        if not admin_username or not admin_password:
+            st.warning(
+                "Chưa cấu hình tài khoản quản trị. Thêm ADMIN_USERNAME và "
+                "ADMIN_PASSWORD trong Streamlit Cloud → Settings → Secrets, "
+                "hoặc đặt biến môi trường HMT_ADMIN_USERNAME và HMT_ADMIN_PASSWORD."
+            )
+        with st.form("admin_login_form"):
+            entered_username = st.text_input("Tên đăng nhập")
+            entered_password = st.text_input("Mật khẩu", type="password")
+            submitted = st.form_submit_button("Đăng nhập quản trị", type="primary")
+        if submitted:
+            if (admin_username and admin_password
+                    and hmac.compare_digest(entered_username, str(admin_username))
+                    and hmac.compare_digest(entered_password, str(admin_password))):
+                st.session_state.user_role = "admin"
+                st.rerun()
+            else:
+                st.error("Tên đăng nhập hoặc mật khẩu không chính xác.")
+    st.stop()
+
+# ============================================
+# 9. ROLE-SPECIFIC NAVIGATION
 # ============================================
 
 st.sidebar.title("🧋 HAPPY MILK TEA")
-
-page = st.sidebar.radio(
-    "CHỨC NĂNG",
-    [
-        "🛒 Bán hàng",
-        "📦 Quản lý kho",
-        "💹 Giá vốn & lợi nhuận",
-        "📊 Doanh thu",
-        "📜 Lịch sử hóa đơn"
-    ]
+st.sidebar.caption(
+    "Đang truy cập: " + ("Quản trị viên" if st.session_state.user_role == "admin" else "Khách hàng")
 )
+
+if st.session_state.user_role == "admin":
+    page = st.sidebar.radio(
+        "CHỨC NĂNG QUẢN TRỊ",
+        [
+            "🛒 Bán hàng",
+            "📦 Quản lý kho",
+            "💹 Giá vốn & lợi nhuận",
+            "📊 Doanh thu",
+            "📜 Lịch sử hóa đơn"
+        ]
+    )
+else:
+    page = "🛍️ Menu & đặt hàng"
+
+if st.sidebar.button("Đăng xuất / Đổi vai trò", use_container_width=True):
+    st.session_state.user_role = None
+    st.rerun()
 
 st.sidebar.divider()
-
 st.sidebar.info(
-    "Happy Milk Tea POS\n\n"
-    "Phần mềm quản lý đơn hàng và thanh toán."
+    "Happy Milk Tea\n\n" +
+    ("Khu vực quản trị: bán hàng và quản lý cửa hàng."
+     if st.session_state.user_role == "admin"
+     else "Khu vực khách hàng: xem menu và đặt đồ uống.")
 )
+
+# ============================================
+# 10. CUSTOMER STOREFRONT
+# ============================================
+
+if page == "🛍️ Menu & đặt hàng":
+    st.title("🧋 MENU HAPPY MILK TEA")
+    st.caption("Chọn món yêu thích, tùy chỉnh topping và gửi đơn đặt hàng.")
+
+    product_cols = st.columns(3)
+    for index, (drink_name, drink_data) in enumerate(MENU.items()):
+        with product_cols[index % 3]:
+            with st.container(border=True):
+                show_image(drink_data["image"], drink_data["emoji"])
+                st.markdown(f"**{drink_name}**")
+                st.markdown(f"<div class='price'>{drink_data['price']:,} VNĐ</div>", unsafe_allow_html=True)
+
+    st.divider()
+    st.subheader("🛒 Tạo đơn hàng")
+    customer_name = st.text_input("Tên khách hàng", key="web_customer_name")
+    customer_phone = st.text_input("Số điện thoại", key="web_customer_phone")
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        web_drink = st.selectbox("Chọn đồ uống", list(MENU.keys()), key="web_drink")
+        web_size = st.selectbox("Kích thước", ["M", "L", "XL"], key="web_size")
+    with c2:
+        web_quantity = st.number_input("Số lượng", min_value=1, max_value=50, value=1, key="web_quantity")
+        web_ice = st.selectbox("Lượng đá", ["100%", "70%", "50%", "30%", "Không đá"], key="web_ice")
+    with c3:
+        web_sugar = st.selectbox("Lượng đường", ["100%", "70%", "50%", "30%", "Không đường"], key="web_sugar")
+        web_toppings = st.multiselect("Topping thêm", list(TOPPINGS.keys()), key="web_toppings")
+
+    web_unit_price = MENU[web_drink]["price"] + SIZE_PRICE[web_size] + sum(TOPPINGS[t]["price"] for t in web_toppings)
+    st.info(f"Đơn giá: {web_unit_price:,} VNĐ · Thành tiền: {web_unit_price * int(web_quantity):,} VNĐ")
+    if st.button("➕ Thêm vào giỏ hàng", type="primary", use_container_width=True):
+        st.session_state.setdefault("customer_cart", []).append({
+            "id": str(uuid.uuid4())[:8], "Tên món": web_drink, "Size": web_size,
+            "Topping": ", ".join(web_toppings) if web_toppings else "Không",
+            "Đá": web_ice, "Đường": web_sugar, "Số lượng": int(web_quantity),
+            "Đơn giá": web_unit_price, "Thành tiền": web_unit_price * int(web_quantity)
+        })
+        st.success("Đã thêm sản phẩm vào giỏ hàng.")
+        st.rerun()
+
+    customer_cart = st.session_state.get("customer_cart", [])
+    st.divider()
+    st.subheader("🧺 Giỏ hàng của bạn")
+    if customer_cart:
+        customer_cart_df = pd.DataFrame(customer_cart)
+        st.dataframe(customer_cart_df.drop(columns=["id"]), use_container_width=True, hide_index=True)
+        remove_customer_item = st.selectbox(
+            "Chọn món muốn xóa", [item["id"] for item in customer_cart],
+            format_func=lambda item_id: next(x["Tên món"] + " · " + item_id for x in customer_cart if x["id"] == item_id),
+            key="remove_customer_cart_item"
+        )
+        if st.button("Xóa món đã chọn", key="remove_customer_item"):
+            st.session_state.customer_cart = [x for x in customer_cart if x["id"] != remove_customer_item]
+            st.rerun()
+
+        customer_total = sum(int(item["Thành tiền"]) for item in customer_cart)
+        st.metric("Tổng đơn hàng", f"{customer_total:,} VNĐ")
+        st.caption("Thanh toán tại cửa hàng khi nhận món. Đơn hàng sẽ được gửi đến quầy để xử lý.")
+        if st.button("📩 GỬI ĐƠN ĐẶT HÀNG", type="primary", use_container_width=True):
+            if not customer_name.strip():
+                st.error("Vui lòng nhập tên khách hàng.")
+            elif not customer_phone.strip():
+                st.error("Vui lòng nhập số điện thoại.")
+            else:
+                required_stock = calculate_required_stock(customer_cart)
+                shortages = get_stock_shortages(required_stock)
+                if shortages:
+                    st.error("Một số nguyên liệu hiện không đủ để nhận đơn:")
+                    for ingredient, (needed, available) in shortages.items():
+                        st.write(f"- **{ingredient}**: cần {needed:g}, hiện còn {available:g}")
+                else:
+                    next_number = get_latest_invoice_number() + 1
+                    invoice_code = f"HD{next_number:04d}"
+                    try:
+                        deduct_inventory(required_stock, invoice_code)
+                        cost_map = get_unit_cost_map()
+                        order_items = []
+                        for cart_item in customer_cart:
+                            saved_item = cart_item.copy()
+                            cost_per_cup, total_cost = calculate_item_cost(saved_item, cost_map)
+                            saved_item["Giá vốn / ly"] = cost_per_cup
+                            saved_item["Tổng giá vốn"] = total_cost
+                            order_items.append(saved_item)
+                        invoice = {
+                            "Mã hóa đơn": invoice_code,
+                            "Thời gian": datetime.now(VN_TZ).strftime("%d/%m/%Y %H:%M:%S"),
+                            "Khách hàng": customer_name.strip(),
+                            "Số điện thoại": customer_phone.strip(),
+                            "Phương thức": "Thanh toán tại cửa hàng",
+                            "Trạng thái": "Đặt online - thanh toán tại cửa hàng",
+                            "Sản phẩm": order_items,
+                            "Tạm tính": customer_total, "Giảm giá": 0, "VAT": 0,
+                            "Tổng giá vốn": sum(x["Tổng giá vốn"] for x in order_items),
+                            "Tổng tiền": customer_total, "Khách đưa": 0, "Tiền thối": 0
+                        }
+                        save_invoice(invoice)
+                        st.session_state.customer_cart = []
+                        st.session_state.customer_order_confirmation = invoice_code
+                        st.success(f"Đã gửi đơn hàng thành công! Mã đơn: {invoice_code}")
+                        st.rerun()
+                    except (ValueError, sqlite3.Error) as error:
+                        st.error(f"Không thể gửi đơn hàng: {error}")
+    else:
+        st.info("Giỏ hàng đang trống. Hãy chọn món để bắt đầu đặt hàng.")
+
+    if st.session_state.get("customer_order_confirmation"):
+        st.success(f"Mã đơn hàng gần nhất của bạn: **{st.session_state.customer_order_confirmation}**. Vui lòng cung cấp mã này khi nhận món.")
+
+# ============================================
+# 11. ADMIN POINT-OF-SALE
+# ============================================
 
 # ============================================
 # 9. SALES PAGE
 # ============================================
 
-if page == "🛒 Bán hàng":
+elif page == "🛒 Bán hàng":
 
     st.title("🛒 BÁN HÀNG")
 
@@ -1440,7 +1624,7 @@ elif page == "📊 Doanh thu":
 
     st.title("📊 THỐNG KÊ DOANH THU")
 
-    invoices = st.session_state.invoices
+    invoices = load_saved_invoices()
 
     if invoices:
 
@@ -1528,7 +1712,7 @@ elif page == "📜 Lịch sử hóa đơn":
 
     st.title("📜 LỊCH SỬ HÓA ĐƠN")
 
-    invoices = st.session_state.invoices
+    invoices = load_saved_invoices()
 
     if invoices:
 
@@ -1538,6 +1722,7 @@ elif page == "📜 Lịch sử hóa đơn":
                 "Thời gian": inv["Thời gian"],
                 "Khách hàng": inv["Khách hàng"],
                 "Phương thức": inv["Phương thức"],
+                "Trạng thái": inv.get("Trạng thái", "Đã thanh toán tại quầy"),
                 "Tổng tiền": inv["Tổng tiền"]
             }
             for inv in invoices
@@ -1568,6 +1753,7 @@ elif page == "📜 Lịch sử hóa đơn":
         st.write(f"**Thời gian:** {detail['Thời gian']}")
         st.write(f"**Khách hàng:** {detail['Khách hàng']}")
         st.write(f"**Số điện thoại:** {detail['Số điện thoại']}")
+        st.write(f"**Trạng thái:** {detail.get('Trạng thái', 'Đã thanh toán tại quầy')}")
 
         st.dataframe(
             pd.DataFrame(detail["Sản phẩm"]).drop(
