@@ -96,6 +96,127 @@ div.stButton > button:hover {
     border-radius: 12px;
 }
 
+
+
+/* ===== Typography & readability improvements ===== */
+html, body, [class*="css"], .stApp,
+.stMarkdown, .stText, p, li, label, span, div {
+    text-rendering: optimizeLegibility;
+}
+
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"] {
+    color: #29211D !important;
+}
+
+/* Main content text */
+.stMarkdown p,
+.stMarkdown li,
+.stText,
+[data-testid="stCaptionContainer"],
+[data-testid="stMarkdownContainer"] {
+    color: #332923;
+    font-size: 16px;
+    line-height: 1.6;
+    font-weight: 450;
+}
+
+/* Stronger, clearer headings */
+h1, h2, h3, h4,
+[data-testid="stHeader"] h1,
+[data-testid="stHeader"] h2,
+[data-testid="stHeader"] h3 {
+    color: #63351F !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.2px;
+}
+
+/* Form labels, widgets and helper text */
+[data-testid="stWidgetLabel"] p,
+[data-testid="stWidgetLabel"],
+.stSelectbox label,
+.stTextInput label,
+.stNumberInput label,
+.stTextArea label,
+.stRadio label,
+.stCheckbox label,
+.stMultiSelect label {
+    color: #332923 !important;
+    font-weight: 600 !important;
+    font-size: 15px !important;
+}
+
+[data-testid="stCaptionContainer"] p,
+.stMarkdown small,
+small {
+    color: #62564F !important;
+    font-size: 13px;
+}
+
+input, textarea,
+[data-baseweb="select"] > div,
+[data-baseweb="input"] > div {
+    color: #29211D !important;
+    background-color: #FFFFFF !important;
+    border-color: #BDA895 !important;
+    font-size: 15px !important;
+}
+
+input::placeholder, textarea::placeholder {
+    color: #6B625D !important;
+    opacity: 1 !important;
+}
+
+/* Sidebar contrast */
+[data-testid="stSidebar"] {
+    background-color: #F5EBDD;
+}
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] .stMarkdown {
+    color: #332923 !important;
+}
+
+/* Chatbot readability */
+[data-testid="stChatMessage"] {
+    border: 1px solid #E2D2C3;
+    border-radius: 12px;
+}
+[data-testid="stChatMessage"] p,
+[data-testid="stChatMessage"] li {
+    color: #29211D !important;
+    font-size: 16px !important;
+    line-height: 1.65 !important;
+}
+[data-testid="stChatInput"] textarea {
+    color: #29211D !important;
+    font-size: 16px !important;
+}
+
+/* Tables and metrics */
+[data-testid="stDataFrame"],
+[data-testid="stTable"] {
+    color: #29211D !important;
+}
+[data-testid="stMetricLabel"] {
+    color: #62564F !important;
+    font-weight: 600 !important;
+}
+[data-testid="stMetricValue"] {
+    color: #63351F !important;
+    font-weight: 700 !important;
+}
+
+/* Buttons: maintain strong contrast */
+div.stButton > button,
+[data-testid="stDownloadButton"] button {
+    color: #FFFFFF !important;
+    font-weight: 650 !important;
+    font-size: 15px !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
