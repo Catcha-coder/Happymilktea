@@ -9,6 +9,13 @@ import hmac
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:
+    genai = None
+    types = None
+
 # Múi giờ Việt Nam (UTC+7)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -715,6 +722,152 @@ st.sidebar.info(
      if st.session_state.user_role == "admin"
      else "Khu vực khách hàng: xem menu và đặt đồ uống.")
 )
+
+# ============================================
+# 9A. GEMINI AI CHATBOT
+# ============================================
+
+GEMINI_MODEL = "gemini-3.8-flash"
+
+
+def get_gemini_api_key():
+    """Load Gemini API key from Streamlit secrets or environment variables."""
+    api_key = os.environ.get("GEMINI_API_KEY")
+    try:
+        api_key = api_key or st.secrets.get("GEMINI_API_KEY")
+    except Exception:
+        # Streamlit secrets may not exist in local development.
+        pass
+    return api_key
+
+
+def build_chatbot_system_instruction():
+    """Keep the assistant focused on Happy Milk Tea and protect admin data."""
+    role = st.session_state.get("user_role", "customer")
+    menu_context = "\nDỮ LIỆU MENU ĐƯỢC PHÉP CUNG CẤP:\n"
+    for drink_name, drink_data in MENU.items():
+        menu_context += f"- {drink_name}: {drink_data['price']:,} VNĐ (size M).\n"
+    menu_context += "Giá size L cộng 5.000 VNĐ; size XL cộng 10.000 VNĐ.\n"
+    menu_context += "Topping: " + "; ".join(
+        f"{name} ({data['price']:,} VNĐ)" for name, data in TOPPINGS.items()
+    ) + ".\n"
+    common = (
+        "Bạn là trợ lý AI chính thức của Happy Milk Tea, giao tiếp bằng tiếng Việt, "
+        "thân thiện, rõ ràng và chuyên nghiệp. Hỗ trợ khách hàng về menu, kích cỡ, "
+        "topping, cách đặt hàng, thanh toán và các câu hỏi chung về trà sữa. "
+        "Chỉ dùng giá và thông tin menu trong dữ liệu được cung cấp; không tự bịa "
+        "khuyến mãi, tình trạng đơn hàng, tồn kho hoặc chính sách mà hệ thống chưa "
+        "cung cấp. Nếu không có dữ liệu, hãy nói rõ và hướng dẫn khách liên hệ "
+        "cửa hàng. Không yêu cầu khách gửi mật khẩu, mã OTP hoặc API key."
+    ) + menu_context
+    if role == "admin":
+        return (
+            common + " Bạn đang hỗ trợ quản trị viên. Có thể hướng dẫn quy trình "
+            "quản lý bán hàng, nguyên liệu, giá vốn, lợi nhuận và doanh thu ở mức "
+            "kiến thức chung. Bạn không được tuyên bố đã đọc dữ liệu thực tế trong "
+            "cơ sở dữ liệu, vì ứng dụng chưa truyền dữ liệu đó cho bạn."
+        )
+    return (
+        common + " Bạn đang trò chuyện với khách hàng. Không tiết lộ thông tin "
+        "quản trị, thông tin đăng nhập, doanh thu, lợi nhuận, giá vốn hoặc dữ liệu "
+        "nội bộ của cửa hàng."
+    )
+
+
+def render_gemini_chatbot():
+    """Render a persistent-in-session Gemini chat panel."""
+    st.subheader("🤖 Trợ lý AI Happy Milk Tea")
+    st.caption(f"Đang sử dụng Google {GEMINI_MODEL}. Hỏi về menu, topping hoặc cách đặt hàng.")
+
+    if "gemini_messages" not in st.session_state:
+        st.session_state.gemini_messages = []
+
+    # Display conversation already stored in this Streamlit session.
+    chat_area = st.container(border=True)
+    with chat_area:
+        if not st.session_state.gemini_messages:
+            st.info("Xin chào! Mình có thể giúp gì cho bạn hôm nay? 🧋")
+        for message in st.session_state.gemini_messages:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
+
+    with st.form("gemini_chat_form", clear_on_submit=True):
+        prompt = st.text_area(
+            "Tin nhắn của bạn",
+            placeholder="Ví dụ: Happy Milk Tea có những loại trà sữa nào?",
+            height=80,
+            key="gemini_prompt_input"
+        )
+        send_col, clear_col = st.columns([3, 1])
+        with send_col:
+            submitted = st.form_submit_button("📨 Gửi tin nhắn", type="primary", use_container_width=True)
+        with clear_col:
+            clear_chat = st.form_submit_button("🗑️ Xóa chat", use_container_width=True)
+
+    if clear_chat:
+        st.session_state.gemini_messages = []
+        st.rerun()
+
+    if submitted:
+        clean_prompt = (prompt or "").strip()
+        if not clean_prompt:
+            st.warning("Bạn hãy nhập nội dung trước khi gửi.")
+            return
+
+        api_key = get_gemini_api_key()
+        if not api_key:
+            st.error(
+                "Chưa tìm thấy GEMINI_API_KEY. Hãy thêm API key vào "
+                "Streamlit Cloud → Settings → Secrets hoặc biến môi trường GEMINI_API_KEY."
+            )
+            return
+        if genai is None or types is None:
+            st.error("Chưa cài thư viện google-genai. Hãy cập nhật requirements.txt và khởi động lại ứng dụng.")
+            return
+
+        # Keep a bounded context window to control request size and cost.
+        prior_messages = st.session_state.gemini_messages[-20:]
+        contents = []
+        for item in prior_messages:
+            contents.append(
+                types.Content(
+                    role="user" if item["role"] == "user" else "model",
+                    parts=[types.Part.from_text(text=item["content"])]
+                )
+            )
+        contents.append(
+            types.Content(role="user", parts=[types.Part.from_text(text=clean_prompt)])
+        )
+
+        try:
+            client = genai.Client(api_key=api_key)
+            with st.spinner("Gemini đang suy nghĩ..."):
+                response = client.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=build_chatbot_system_instruction(),
+                        temperature=0.7,
+                        max_output_tokens=2048
+                    )
+                )
+            answer = (response.text or "").strip()
+            if not answer:
+                answer = "Mình chưa tạo được câu trả lời. Bạn thử diễn đạt lại câu hỏi nhé."
+
+            st.session_state.gemini_messages.append({"role": "user", "content": clean_prompt})
+            st.session_state.gemini_messages.append({"role": "assistant", "content": answer})
+            # Retain only the latest 40 messages in this browser session.
+            st.session_state.gemini_messages = st.session_state.gemini_messages[-40:]
+            st.rerun()
+        except Exception as error:
+            # Do not display credentials or request headers in error messages.
+            st.error(f"Không thể kết nối Gemini. Chi tiết lỗi: {type(error).__name__}: {error}")
+
+
+with st.expander("🤖 MỞ TRỢ LÝ AI GEMINI", expanded=False):
+    render_gemini_chatbot()
+
 
 # ============================================
 # 10. CUSTOMER STOREFRONT
