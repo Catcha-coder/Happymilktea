@@ -217,6 +217,91 @@ div.stButton > button,
     font-size: 15px !important;
 }
 
+/* ===== Consistent high-contrast controls across all pages ===== */
+/* Text inputs, phone/name fields, number inputs and text areas */
+[data-testid="stTextInput"] input,
+[data-testid="stNumberInput"] input,
+[data-testid="stTextArea"] textarea,
+[data-testid="stDateInput"] input,
+[data-testid="stTimeInput"] input {
+    color: #211A16 !important;
+    -webkit-text-fill-color: #211A16 !important;
+    background: #FFFFFF !important;
+    border: 1px solid #8F7664 !important;
+    border-radius: 8px !important;
+    opacity: 1 !important;
+}
+
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stTextArea"] textarea::placeholder {
+    color: #65564D !important;
+    -webkit-text-fill-color: #65564D !important;
+    opacity: 1 !important;
+}
+
+/* Select boxes and dropdown selected values */
+[data-testid="stSelectbox"] [data-baseweb="select"] *,
+[data-testid="stMultiSelect"] [data-baseweb="select"] *,
+[data-testid="stSelectbox"] [role="combobox"],
+[data-testid="stMultiSelect"] [role="combobox"] {
+    color: #211A16 !important;
+    -webkit-text-fill-color: #211A16 !important;
+}
+
+[data-baseweb="popover"] *,
+[data-baseweb="menu"] *,
+[role="listbox"] *,
+[role="option"] {
+    color: #211A16 !important;
+}
+
+/* Radio buttons, checkboxes and form instructions */
+[data-testid="stRadio"] label,
+[data-testid="stCheckbox"] label,
+[data-testid="stToggle"] label,
+[data-testid="stWidgetLabel"] p,
+[data-testid="stForm"] label {
+    color: #29211D !important;
+    opacity: 1 !important;
+}
+
+/* Tabs, expanders and links */
+button[data-baseweb="tab"] p,
+button[data-baseweb="tab"] span,
+[data-testid="stExpander"] summary,
+[data-testid="stExpander"] summary p,
+.stMarkdown a {
+    color: #63351F !important;
+    font-weight: 650 !important;
+}
+
+.stMarkdown a {
+    text-decoration: underline;
+}
+
+/* Status messages: readable text on tinted backgrounds */
+[data-testid="stAlert"] p,
+[data-testid="stAlert"] span,
+[data-testid="stNotification"] p {
+    color: #29211D !important;
+    opacity: 1 !important;
+}
+
+/* Data editor and dataframe text */
+[data-testid="stDataFrame"] *,
+[data-testid="stDataEditor"] * {
+    color: #29211D !important;
+}
+
+/* Disabled controls should remain legible */
+input:disabled,
+textarea:disabled,
+button:disabled {
+    color: #5F554F !important;
+    -webkit-text-fill-color: #5F554F !important;
+    opacity: 0.85 !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
