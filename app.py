@@ -279,35 +279,51 @@ button[data-baseweb="tab"] span,
     text-decoration: underline;
 }
 
-/* Status messages: force a light surface with dark readable text.
-   Streamlit's default dark alert surface was conflicting with the app's warm theme. */
-[data-testid="stAlert"] {
+/* Status messages: force both outer alerts and nested Streamlit containers to use a warm light theme. */
+[data-testid="stAlert"],
+[data-testid="stAlert"] > div,
+[data-testid="stAlert"] [data-testid="stAlertContent"],
+[data-testid="stAlert"] [data-testid="stMarkdownContainer"],
+[data-testid="stNotification"],
+[data-testid="stNotification"] > div {
     background: #FFF1E5 !important;
     background-color: #FFF1E5 !important;
-    border: 1px solid #CDA98E !important;
-    border-left: 5px solid #A96640 !important;
+    border-color: #CDA98E !important;
     border-radius: 10px !important;
     box-shadow: none !important;
-    outline: none !important;
 }
 [data-testid="stAlert"] *,
 [data-testid="stAlert"] p,
 [data-testid="stAlert"] span,
 [data-testid="stAlert"] li,
+[data-testid="stAlert"] label,
+[data-testid="stNotification"] *,
 [data-testid="stNotification"] p {
     color: #29211D !important;
     -webkit-text-fill-color: #29211D !important;
     opacity: 1 !important;
 }
-[data-testid="stAlert"] [data-testid="stMarkdownContainer"] {
+[data-testid="stAlert"] [data-testid="stMarkdownContainer"] *,
+[data-testid="stNotification"] [data-testid="stMarkdownContainer"] * {
     background: transparent !important;
+    background-color: transparent !important;
+    color: #29211D !important;
+    -webkit-text-fill-color: #29211D !important;
 }
-[data-testid="stSidebar"] [data-testid="stAlert"] {
+[data-testid="stAlert"] svg,
+[data-testid="stNotification"] svg {
+    fill: #81492D !important;
+    color: #81492D !important;
+}
+[data-testid="stSidebar"] [data-testid="stAlert"],
+[data-testid="stSidebar"] [data-testid="stAlert"] > div,
+[data-testid="stSidebar"] [data-testid="stAlert"] [data-testid="stMarkdownContainer"] {
     background: #FFF7EF !important;
-    border: 1px solid #CDA98E !important;
-    border-left: 5px solid #A96640 !important;
+    background-color: #FFF7EF !important;
 }
-[data-testid="stSidebar"] [data-testid="stAlert"] * {
+[data-testid="stSidebar"] [data-testid="stAlert"] *,
+[data-testid="stSidebar"] [data-testid="stAlert"] p,
+[data-testid="stSidebar"] [data-testid="stAlert"] span {
     color: #29211D !important;
     -webkit-text-fill-color: #29211D !important;
 }
