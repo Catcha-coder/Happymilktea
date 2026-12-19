@@ -3,11 +3,11 @@ import streamlit as st
 import pandas as pd
 import os
 import uuid
-import sqlite3
 import json
 import hmac
 from google import genai
 from google.genai import types
+from supabase import create_client, Client
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -330,7 +330,9 @@ SIZE_PRICE = {
 # 5. INVENTORY CONFIGURATION
 # ============================================
 
-DB_PATH = "happymilktea_inventory.db"
+# Supabase is the only persistent database. Configure SUPABASE_URL and
+# SUPABASE_KEY (preferably the service_role key) in Streamlit Secrets.
+
 
 # Initial demo stock. The database is seeded only when an ingredient
 # does not already exist, so restarting the app will not reset stock.
@@ -388,97 +390,84 @@ TOPPING_INVENTORY = {
 SIZE_CONSUMPTION_FACTOR = {"M": 1.0, "L": 1.2, "XL": 1.4}
 
 
-def get_db_connection():
-    conn = sqlite3.connect(DB_PATH, timeout=20)
-    conn.row_factory = sqlite3.Row
-    return conn
+@st.cache_resource
+def get_supabase_client() -> Client:
+    """Create one reusable Supabase client from Streamlit Secrets or env vars."""
+    try:
+        supabase_url = st.secrets.get("SUPABASE_URL", os.getenv("SUPABASE_URL", ""))
+        supabase_key = st.secrets.get("SUPABASE_KEY", os.getenv("SUPABASE_KEY", ""))
+    except Exception:
+        supabase_url = os.getenv("SUPABASE_URL", "")
+        supabase_key = os.getenv("SUPABASE_KEY", "")
+
+    if not supabase_url or not supabase_key:
+        raise RuntimeError(
+            "Chưa cấu hình SUPABASE_URL hoặc SUPABASE_KEY. "
+            "Hãy thêm hai biến này trong Streamlit Cloud → Settings → Secrets."
+        )
+    return create_client(supabase_url, supabase_key)
 
 
 def initialize_inventory_db():
-    with get_db_connection() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS inventory (
-                ingredient TEXT PRIMARY KEY,
-                quantity REAL NOT NULL DEFAULT 0,
-                unit TEXT NOT NULL,
-                min_stock REAL NOT NULL DEFAULT 0,
-                unit_cost REAL NOT NULL DEFAULT 0,
-                updated_at TEXT NOT NULL
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS stock_movements (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                created_at TEXT NOT NULL,
-                ingredient TEXT NOT NULL,
-                movement_type TEXT NOT NULL,
-                quantity_change REAL NOT NULL,
-                note TEXT
-            )
-        """)
-        # Persist completed sales independently from Streamlit session_state.
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS sales_invoices (
-                invoice_code TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL,
-                total REAL NOT NULL,
-                payload TEXT NOT NULL
-            )
-        """)
-        for ingredient, quantity, unit, min_stock, unit_cost in INITIAL_INVENTORY:
-            conn.execute("""
-                INSERT OR IGNORE INTO inventory
-                (ingredient, quantity, unit, min_stock, unit_cost, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (
-                ingredient, quantity, unit, min_stock, unit_cost,
-                datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-            ))
+    """Seed initial ingredients without overwriting existing Supabase stock."""
+    client = get_supabase_client()
+    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    seed_rows = [
+        {
+            "ingredient": ingredient,
+            "quantity": quantity,
+            "unit": unit,
+            "min_stock": min_stock,
+            "unit_cost": unit_cost,
+            "updated_at": now,
+        }
+        for ingredient, quantity, unit, min_stock, unit_cost in INITIAL_INVENTORY
+    ]
+    # ignore_duplicates=True means existing stock and costs are never reset.
+    client.table("inventory").upsert(
+        seed_rows, on_conflict="ingredient", ignore_duplicates=True
+    ).execute()
 
 
 def save_invoice(invoice):
-    """Save a completed invoice permanently in SQLite."""
-    with get_db_connection() as conn:
-        conn.execute("""
-            INSERT INTO sales_invoices (invoice_code, created_at, total, payload)
-            VALUES (?, ?, ?, ?)
-        """, (
-            invoice["Mã hóa đơn"],
-            invoice["Thời gian"],
-            float(invoice["Tổng tiền"]),
-            json.dumps(invoice, ensure_ascii=False)
-        ))
+    """Persist an invoice as JSONB in Supabase."""
+    get_supabase_client().table("sales_invoices").insert({
+        "invoice_code": invoice["Mã hóa đơn"],
+        "created_at": invoice["Thời gian"],
+        "total": float(invoice["Tổng tiền"]),
+        "payload": invoice,
+    }).execute()
 
 
 def load_saved_invoices():
-    """Load invoices in their original order for revenue and history pages."""
-    with get_db_connection() as conn:
-        rows = conn.execute(
-            "SELECT payload FROM sales_invoices ORDER BY rowid ASC"
-        ).fetchall()
-    return [json.loads(row["payload"]) for row in rows]
+    """Load invoices in chronological insertion order."""
+    response = (
+        get_supabase_client().table("sales_invoices")
+        .select("payload").order("invoice_code", desc=False).execute()
+    )
+    return [row["payload"] for row in (response.data or []) if row.get("payload")]
 
 
 def get_latest_invoice_number():
-    with get_db_connection() as conn:
-        row = conn.execute(
-            "SELECT invoice_code FROM sales_invoices ORDER BY rowid DESC LIMIT 1"
-        ).fetchone()
-    if not row:
+    response = (
+        get_supabase_client().table("sales_invoices")
+        .select("invoice_code").order("invoice_code", desc=True).limit(1).execute()
+    )
+    if not response.data:
         return 0
     try:
-        return int(row["invoice_code"].replace("HD", ""))
-    except (TypeError, ValueError):
+        return int(response.data[0]["invoice_code"].replace("HD", ""))
+    except (TypeError, ValueError, AttributeError):
         return 0
 
 
 def get_inventory_rows():
-    with get_db_connection() as conn:
-        return conn.execute("""
-            SELECT ingredient, quantity, unit, min_stock, unit_cost, updated_at
-            FROM inventory ORDER BY ingredient
-        """).fetchall()
-
+    response = (
+        get_supabase_client().table("inventory")
+        .select("ingredient,quantity,unit,min_stock,unit_cost,updated_at")
+        .order("ingredient").execute()
+    )
+    return response.data or []
 
 def get_unit_cost_map():
     """Return the latest ingredient cost per stock unit, in VND."""
@@ -492,14 +481,13 @@ def update_ingredient_unit_cost(ingredient, unit_cost):
     if unit_cost < 0:
         raise ValueError("Giá vốn không thể âm.")
     now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-    with get_db_connection() as conn:
-        cursor = conn.execute("""
-            UPDATE inventory
-            SET unit_cost = ?, updated_at = ?
-            WHERE ingredient = ?
-        """, (float(unit_cost), now, ingredient))
-        if cursor.rowcount == 0:
-            raise ValueError("Không tìm thấy nguyên liệu.")
+    response = (
+        get_supabase_client().table("inventory")
+        .update({"unit_cost": float(unit_cost), "updated_at": now})
+        .eq("ingredient", ingredient).execute()
+    )
+    if not response.data:
+        raise ValueError("Không tìm thấy nguyên liệu.")
 
 
 def calculate_item_cost(item, unit_costs=None):
@@ -596,57 +584,30 @@ def get_stock_shortages(required):
 
 
 def deduct_inventory(required, reference):
-    # Check and deduct all ingredients in one transaction.
-    with get_db_connection() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        for ingredient, amount in required.items():
-            row = conn.execute(
-                "SELECT quantity FROM inventory WHERE ingredient = ?",
-                (ingredient,)
-            ).fetchone()
-            available = row["quantity"] if row else 0
-            if available < amount:
-                raise ValueError(
-                    f"{ingredient}: cần {amount:g}, hiện còn {available:g}"
-                )
-
-        now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-        for ingredient, amount in required.items():
-            conn.execute("""
-                UPDATE inventory
-                SET quantity = quantity - ?, updated_at = ?
-                WHERE ingredient = ?
-            """, (amount, now, ingredient))
-            conn.execute("""
-                INSERT INTO stock_movements
-                (created_at, ingredient, movement_type, quantity_change, note)
-                VALUES (?, ?, ?, ?, ?)
-            """, (now, ingredient, "Xuất bán", -amount, reference))
+    """Atomically validate and deduct stock using a PostgreSQL RPC function."""
+    get_supabase_client().rpc("deduct_inventory", {
+        "p_required": required,
+        "p_reference": reference,
+    }).execute()
 
 
 def add_stock_movement(ingredient, amount, movement_type, note):
-    with get_db_connection() as conn:
-        row = conn.execute(
-            "SELECT quantity FROM inventory WHERE ingredient = ?",
-            (ingredient,)
-        ).fetchone()
-        if row is None:
-            raise ValueError("Không tìm thấy nguyên liệu trong kho.")
+    """Atomically update stock and append a movement log in PostgreSQL."""
+    get_supabase_client().rpc("add_stock_movement", {
+        "p_ingredient": ingredient,
+        "p_amount": float(amount),
+        "p_movement_type": movement_type,
+        "p_note": note or "",
+    }).execute()
 
-        new_quantity = row["quantity"] + amount
-        if new_quantity < 0:
-            raise ValueError("Số lượng điều chỉnh không thể làm tồn kho âm.")
 
-        now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-        conn.execute("""
-            UPDATE inventory SET quantity = ?, updated_at = ?
-            WHERE ingredient = ?
-        """, (new_quantity, now, ingredient))
-        conn.execute("""
-            INSERT INTO stock_movements
-            (created_at, ingredient, movement_type, quantity_change, note)
-            VALUES (?, ?, ?, ?, ?)
-        """, (now, ingredient, movement_type, amount, note))
+def load_stock_movements(limit=300):
+    response = (
+        get_supabase_client().table("stock_movements")
+        .select("created_at,ingredient,movement_type,quantity_change,note")
+        .order("id", desc=True).limit(limit).execute()
+    )
+    return response.data or []
 
 
 initialize_inventory_db()
@@ -658,8 +619,7 @@ initialize_inventory_db()
 if "cart" not in st.session_state:
     st.session_state.cart = []
 
-# SQLite is the source of truth for completed invoices. Reloading the browser
-# or rerunning the Streamlit app will therefore not erase sales history.
+# Supabase is the source of truth for completed invoices across sessions.
 st.session_state.invoices = load_saved_invoices()
 st.session_state.last_invoice = (
     st.session_state.invoices[-1] if st.session_state.invoices else None
@@ -1092,7 +1052,7 @@ if page == "🛍️ Menu & đặt hàng":
                         st.session_state.customer_order_confirmation = invoice_code
                         st.success(f"Đã gửi đơn hàng thành công! Mã đơn: {invoice_code}")
                         st.rerun()
-                    except (ValueError, sqlite3.Error) as error:
+                    except Exception as error:
                         st.error(f"Không thể gửi đơn hàng: {error}")
     else:
         st.info("Giỏ hàng đang trống. Hãy chọn món để bắt đầu đặt hàng.")
@@ -1535,7 +1495,7 @@ elif page == "🛒 Bán hàng":
                     # Save first, so the invoice survives page refreshes and reruns.
                     try:
                         save_invoice(invoice)
-                    except sqlite3.Error as error:
+                    except Exception as error:
                         st.error(f"Không thể lưu hóa đơn vào cơ sở dữ liệu: {error}")
                         st.stop()
 
@@ -1742,17 +1702,10 @@ elif page == "📦 Quản lý kho":
 
     with tab_history:
         st.subheader("Lịch sử nhập / xuất / điều chỉnh")
-        with get_db_connection() as conn:
-            movements = conn.execute("""
-                SELECT created_at, ingredient, movement_type,
-                       quantity_change, note
-                FROM stock_movements
-                ORDER BY id DESC
-                LIMIT 300
-            """).fetchall()
+        movements = load_stock_movements(300)
 
         if movements:
-            movement_df = pd.DataFrame([dict(row) for row in movements])
+            movement_df = pd.DataFrame(movements)
             movement_df = movement_df.rename(columns={
                 "created_at": "Thời gian",
                 "ingredient": "Nguyên liệu",
