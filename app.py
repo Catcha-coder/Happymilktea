@@ -1960,12 +1960,6 @@ elif page == "💹 Giá vốn & lợi nhuận":
     else:
         st.info("Chưa có hóa đơn. Hãy phát sinh đơn hàng để xem báo cáo lợi nhuận.")
 
-    st.info(
-        "Lưu ý: Các hóa đơn được tạo trước khi có chức năng giá vốn sẽ được ước tính "
-        "bằng đơn giá nguyên liệu hiện tại. Hóa đơn mới lưu lại giá vốn tại thời điểm bán. "
-        "Đây là lợi nhuận gộp theo nguyên liệu trực tiếp, chưa trừ tiền thuê mặt bằng, "
-        "nhân công, điện nước và các chi phí vận hành khác."
-    )
 
 # ============================================
 # 12. REVENUE PAGE
