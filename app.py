@@ -279,12 +279,37 @@ button[data-baseweb="tab"] span,
     text-decoration: underline;
 }
 
-/* Status messages: readable text on tinted backgrounds */
+/* Status messages: force a light surface with dark readable text.
+   Streamlit's default dark alert surface was conflicting with the app's warm theme. */
+[data-testid="stAlert"] {
+    background: #FFF1E5 !important;
+    background-color: #FFF1E5 !important;
+    border: 1px solid #CDA98E !important;
+    border-left: 5px solid #A96640 !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    outline: none !important;
+}
+[data-testid="stAlert"] *,
 [data-testid="stAlert"] p,
 [data-testid="stAlert"] span,
+[data-testid="stAlert"] li,
 [data-testid="stNotification"] p {
     color: #29211D !important;
+    -webkit-text-fill-color: #29211D !important;
     opacity: 1 !important;
+}
+[data-testid="stAlert"] [data-testid="stMarkdownContainer"] {
+    background: transparent !important;
+}
+[data-testid="stSidebar"] [data-testid="stAlert"] {
+    background: #FFF7EF !important;
+    border: 1px solid #CDA98E !important;
+    border-left: 5px solid #A96640 !important;
+}
+[data-testid="stSidebar"] [data-testid="stAlert"] * {
+    color: #29211D !important;
+    -webkit-text-fill-color: #29211D !important;
 }
 
 /* Data editor and dataframe text */
