@@ -239,20 +239,70 @@ div.stButton > button,
     opacity: 1 !important;
 }
 
-/* Select boxes and dropdown selected values */
-[data-testid="stSelectbox"] [data-baseweb="select"] *,
-[data-testid="stMultiSelect"] [data-baseweb="select"] *,
+/* Select boxes: keep the closed control light with dark readable text */
+[data-testid="stSelectbox"] [data-baseweb="select"],
+[data-testid="stMultiSelect"] [data-baseweb="select"],
+[data-testid="stSelectbox"] [data-baseweb="select"] > div,
+[data-testid="stMultiSelect"] [data-baseweb="select"] > div,
 [data-testid="stSelectbox"] [role="combobox"],
 [data-testid="stMultiSelect"] [role="combobox"] {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    color: #211A16 !important;
+    -webkit-text-fill-color: #211A16 !important;
+    border-color: #8F7664 !important;
+    opacity: 1 !important;
+}
+
+[data-testid="stSelectbox"] [data-baseweb="select"] *,
+[data-testid="stMultiSelect"] [data-baseweb="select"] * {
+    color: #211A16 !important;
+    -webkit-text-fill-color: #211A16 !important;
+    opacity: 1 !important;
+}
+
+/* Dropdown popup: BaseWeb renders this in a portal outside the widget.
+   Explicitly override dark menu surfaces and all option states. */
+[data-baseweb="popover"],
+[data-baseweb="popover"] > div,
+[data-baseweb="popover"] [data-baseweb="menu"],
+[data-baseweb="menu"],
+[role="listbox"] {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    color: #211A16 !important;
+    border-color: #D7C4B3 !important;
+    opacity: 1 !important;
+}
+
+[data-baseweb="popover"] [role="option"],
+[data-baseweb="menu"] [role="option"],
+[role="listbox"] [role="option"],
+[role="option"] {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    color: #211A16 !important;
+    -webkit-text-fill-color: #211A16 !important;
+    opacity: 1 !important;
+}
+
+[data-baseweb="popover"] [role="option"]:hover,
+[data-baseweb="popover"] [role="option"][aria-selected="true"],
+[data-baseweb="menu"] [role="option"]:hover,
+[data-baseweb="menu"] [role="option"][aria-selected="true"],
+[role="listbox"] [role="option"]:hover,
+[role="listbox"] [role="option"][aria-selected="true"] {
+    background: #F3E4D6 !important;
+    background-color: #F3E4D6 !important;
     color: #211A16 !important;
     -webkit-text-fill-color: #211A16 !important;
 }
 
 [data-baseweb="popover"] *,
 [data-baseweb="menu"] *,
-[role="listbox"] *,
-[role="option"] {
+[role="listbox"] * {
     color: #211A16 !important;
+    -webkit-text-fill-color: #211A16 !important;
 }
 
 /* Radio buttons, checkboxes and form instructions */
