@@ -1990,7 +1990,6 @@ elif page == "🧠 Quản lý thông minh":
 
         with tab_forecast:
             st.subheader("Dự báo số ly bán trong 7 ngày tới")
-            st.info("Phương pháp: 65% bình quân bán/ngày trong 7 ngày gần nhất + 35% bình quân bán/ngày trong giai đoạn lịch sử tối đa 28 ngày. Đây là mô hình dự báo cơ sở, minh bạch và có thể giải thích khi thuyết trình.")
             forecast_df = smart["product_forecast_df"]
             if not forecast_df.empty:
                 st.bar_chart(forecast_df.set_index("Món")[["Dự báo 7 ngày tới (ly)"]])
