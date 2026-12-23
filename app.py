@@ -8,7 +8,7 @@ import hmac
 from google import genai
 from google.genai import types
 from supabase import create_client, Client
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 # Múi giờ Việt Nam (UTC+7)
@@ -731,7 +731,7 @@ def calculate_required_stock(cart_items):
     required = {}
     for item in cart_items:
         drink = item["Tên món"]
-        size_factor = SIZE_CONSUMPTION_FACTOR.get(item["Size"], 1.0)
+        size_factor = SIZE_CONSUMPTION_FACTOR.get(item.get("Size", "M"), 1.0)
         quantity = int(item["Số lượng"])
 
         for ingredient, amount in DRINK_RECIPES.get(drink, {}).items():
@@ -784,6 +784,189 @@ def load_stock_movements(limit=300):
         .order("id", desc=True).limit(limit).execute()
     )
     return response.data or []
+
+
+def parse_invoice_datetime(invoice):
+    """Parse the app's Vietnamese invoice timestamp safely."""
+    raw = str(invoice.get("Thời gian", "")).strip()
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def build_smart_management_data(invoices, inventory_rows, lead_days=3, safety_days=2, reference_time=None):
+    """Create explainable forecasts and replenishment suggestions from existing data."""
+    now = reference_time or datetime.now(VN_TZ).replace(tzinfo=None)
+    dated_invoices = []
+    for invoice in invoices:
+        invoice_dt = parse_invoice_datetime(invoice)
+        if invoice_dt:
+            dated_invoices.append((invoice_dt, invoice))
+    dated_invoices.sort(key=lambda pair: pair[0])
+
+    if not dated_invoices:
+        return None
+
+    latest_dt = max(dt for dt, _ in dated_invoices)
+    # Use the latest recorded transaction as the end of the observation window.
+    # This avoids showing an artificial zero-demand forecast when demo data is older.
+    window_end = min(now, latest_dt) if latest_dt <= now else now
+    start_28 = window_end - timedelta(days=27)
+    start_7 = window_end - timedelta(days=6)
+    recent_28 = [(dt, inv) for dt, inv in dated_invoices if start_28 <= dt <= window_end]
+    recent_7 = [(dt, inv) for dt, inv in dated_invoices if start_7 <= dt <= window_end]
+    if not recent_28:
+        recent_28 = dated_invoices[-min(len(dated_invoices), 28):]
+        start_28 = recent_28[0][0]
+    # Keep the 7-day window empty when there were no recent transactions;
+    # the 28-day baseline still provides a conservative fallback forecast.
+    observation_days_28 = max(1, (window_end.date() - start_28.date()).days + 1)
+
+    product_stats = {}
+    recent_items = []
+    unit_costs = {row["ingredient"]: float(row.get("unit_cost", 0) or 0) for row in inventory_rows}
+    for dt, invoice in recent_28:
+        invoice_items = invoice.get("Sản phẩm", []) or []
+        invoice_subtotal = sum(float(x.get("Thành tiền", 0) or 0) for x in invoice_items)
+        invoice_discount = float(invoice.get("Giảm giá", 0) or 0)
+        for item in invoice_items:
+            name = str(item.get("Tên món", "Không rõ món"))
+            qty = max(0, int(item.get("Số lượng", 0) or 0))
+            line_revenue = float(item.get("Thành tiền", 0) or 0)
+            if qty <= 0:
+                continue
+            allocated_discount = invoice_discount * line_revenue / invoice_subtotal if invoice_subtotal else 0
+            net_revenue = line_revenue - allocated_discount
+            if "Tổng giá vốn" in item:
+                item_cost = float(item.get("Tổng giá vốn", 0) or 0)
+            else:
+                _, item_cost = calculate_item_cost(item, unit_costs)
+            stat = product_stats.setdefault(name, {
+                "Sản phẩm": name, "Số ly 28 ngày": 0,
+                "Doanh thu 28 ngày": 0, "Lợi nhuận gộp 28 ngày": 0
+            })
+            stat["Số ly 28 ngày"] += qty
+            stat["Doanh thu 28 ngày"] += net_revenue
+            stat["Lợi nhuận gộp 28 ngày"] += net_revenue - item_cost
+            recent_items.append(item)
+
+    # Weighted daily demand: recent week has more influence, while 28-day history
+    # smooths out unusual spikes. This is a transparent baseline, not an ML claim.
+    product_forecasts = []
+    forecast_by_product = {}
+    for name, stat in product_stats.items():
+        qty_7 = sum(
+            int(item.get("Số lượng", 0) or 0)
+            for dt, inv in recent_7
+            for item in (inv.get("Sản phẩm", []) or [])
+            if item.get("Tên món") == name
+        )
+        daily_7 = qty_7 / 7.0
+        daily_28 = stat["Số ly 28 ngày"] / float(observation_days_28)
+        forecast_daily = 0.65 * daily_7 + 0.35 * daily_28
+        forecast_7 = forecast_daily * 7
+        forecast_by_product[name] = forecast_daily
+        product_forecasts.append({
+            "Món": name,
+            "Đã bán 7 ngày": qty_7,
+            "Đã bán 28 ngày": stat["Số ly 28 ngày"],
+            "Dự báo 7 ngày tới (ly)": round(forecast_7, 1),
+            "Doanh thu 28 ngày (VNĐ)": round(stat["Doanh thu 28 ngày"]),
+            "Lợi nhuận gộp 28 ngày (VNĐ)": round(stat["Lợi nhuận gộp 28 ngày"]),
+            "Biên lợi nhuận (%)": round(
+                stat["Lợi nhuận gộp 28 ngày"] / stat["Doanh thu 28 ngày"] * 100, 1
+            ) if stat["Doanh thu 28 ngày"] else 0,
+        })
+    product_forecast_df = pd.DataFrame(product_forecasts)
+    if not product_forecast_df.empty:
+        product_forecast_df = product_forecast_df.sort_values(
+            "Dự báo 7 ngày tới (ly)", ascending=False
+        )
+
+    # Estimate ingredient consumption per calendar day from the same recipe rules
+    # already used by checkout and inventory deduction.
+    required_28 = calculate_required_stock(recent_items) if recent_items else {}
+    ingredient_daily = {name: amount / float(observation_days_28) for name, amount in required_28.items()}
+    inventory_map = {row["ingredient"]: row for row in inventory_rows}
+    reorder_rows = []
+    for ingredient, row in inventory_map.items():
+        stock = float(row.get("quantity", 0) or 0)
+        minimum = float(row.get("min_stock", 0) or 0)
+        daily_use = float(ingredient_daily.get(ingredient, 0) or 0)
+        projected_use = daily_use * (lead_days + safety_days)
+        target_stock = max(minimum, projected_use)
+        suggested = max(0.0, target_stock - stock)
+        days_left = (stock / daily_use) if daily_use > 0 else None
+        if stock <= minimum:
+            status = "Cần nhập ngay"
+            priority = 0
+        elif days_left is not None and days_left <= lead_days:
+            status = "Nguy cơ thiếu hàng"
+            priority = 1
+        elif suggested > 0:
+            status = "Nên lên kế hoạch nhập"
+            priority = 2
+        else:
+            status = "Tồn kho an toàn"
+            priority = 3
+        reorder_rows.append({
+            "Nguyên liệu": ingredient,
+            "Tồn hiện tại": stock,
+            "Đơn vị": row.get("unit", ""),
+            "Tiêu thụ TB/ngày": round(daily_use, 2),
+            "Dự kiến dùng (5 ngày)": round(projected_use, 2),
+            "Mức tồn tối thiểu": minimum,
+            "Đề xuất nhập": round(suggested, 2),
+            "Số ngày tồn ước tính": round(days_left, 1) if days_left is not None else None,
+            "Trạng thái": status,
+            "_priority": priority,
+        })
+    reorder_df = pd.DataFrame(reorder_rows)
+    if not reorder_df.empty:
+        reorder_df = reorder_df.sort_values(["_priority", "Đề xuất nhập"], ascending=[True, False])
+
+    # Revenue trend by transaction date for the most recent 14 calendar days.
+    daily_rows = {}
+    for dt, invoice in dated_invoices:
+        day = dt.date()
+        row = daily_rows.setdefault(day, {"Ngày": day, "Doanh thu": 0, "Số đơn": 0, "Số ly": 0})
+        row["Doanh thu"] += float(invoice.get("Tổng tiền", 0) or 0)
+        row["Số đơn"] += 1
+        row["Số ly"] += sum(int(x.get("Số lượng", 0) or 0) for x in invoice.get("Sản phẩm", []) or [])
+    daily_df = pd.DataFrame(list(daily_rows.values()))
+    if not daily_df.empty:
+        daily_df = daily_df.sort_values("Ngày").tail(14)
+
+    total_recent_revenue = sum(float(inv.get("Tổng tiền", 0) or 0) for _, inv in recent_7)
+    total_previous_revenue = sum(
+        float(inv.get("Tổng tiền", 0) or 0)
+        for dt, inv in dated_invoices
+        if start_7 - timedelta(days=7) <= dt < start_7
+    )
+    revenue_change = (
+        (total_recent_revenue - total_previous_revenue) / total_previous_revenue * 100
+        if total_previous_revenue else None
+    )
+    total_7 = sum(int(item.get("Số lượng", 0) or 0) for _, inv in recent_7 for item in (inv.get("Sản phẩm", []) or []))
+    total_28 = sum(int(item.get("Số lượng", 0) or 0) for _, inv in recent_28 for item in (inv.get("Sản phẩm", []) or []))
+
+    return {
+        "recent_7": recent_7,
+        "recent_28": recent_28,
+        "product_forecast_df": product_forecast_df,
+        "reorder_df": reorder_df,
+        "daily_df": daily_df,
+        "revenue_change": revenue_change,
+        "revenue_7": total_recent_revenue,
+        "orders_7": len(recent_7),
+        "cups_7": total_7,
+        "cups_28": total_28,
+        "window_end": window_end,
+        "forecast_by_product": forecast_by_product,
+    }
 
 
 initialize_inventory_db()
@@ -955,6 +1138,7 @@ if st.session_state.user_role == "admin":
         "CHỨC NĂNG QUẢN TRỊ",
         [
             "🛒 Bán hàng",
+            "🧠 Quản lý thông minh",
             "📦 Quản lý kho",
             "💹 Giá vốn & lợi nhuận",
             "📊 Doanh thu",
@@ -1744,6 +1928,139 @@ Tiền thối: {inv['Tiền thối']:,} VNĐ
             mime="text/plain",
             use_container_width=True
         )
+
+# ============================================
+# SMART MANAGEMENT & FORECASTING
+# ============================================
+
+elif page == "🧠 Quản lý thông minh":
+    st.title("🧠 SMART MANAGEMENT CENTER")
+    st.caption("Phân tích dữ liệu bán hàng, dự báo nhu cầu và đề xuất nhập kho dựa trên dữ liệu Supabase hiện có.")
+
+    top_a, top_b, top_c = st.columns([2, 2, 1])
+    with top_a:
+        lead_days_setting = st.slider("Thời gian nhà cung cấp giao hàng (ngày)", 1, 7, 3)
+    with top_b:
+        safety_days_setting = st.slider("Số ngày dự phòng", 0, 7, 2)
+    with top_c:
+        if st.button("🔄 Làm mới dữ liệu", use_container_width=True):
+            st.rerun()
+
+    smart_invoices = load_saved_invoices()
+    smart_inventory = get_inventory_rows()
+    smart = build_smart_management_data(
+        smart_invoices, smart_inventory,
+        lead_days=lead_days_setting, safety_days=safety_days_setting
+    )
+
+    if not smart:
+        st.info("Chưa có hóa đơn hợp lệ để phân tích. Hãy tạo một vài đơn hàng trước, hệ thống sẽ bắt đầu xây dựng dự báo.")
+    else:
+        st.markdown("### 📍 Tổng quan điều hành")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Doanh thu 7 ngày", f"{smart['revenue_7']:,.0f} VNĐ")
+        m2.metric("Đơn hàng 7 ngày", f"{smart['orders_7']}")
+        m3.metric("Số ly bán 7 ngày", f"{smart['cups_7']}")
+        if smart["revenue_change"] is None:
+            m4.metric("So với 7 ngày trước", "Chưa đủ dữ liệu")
+        else:
+            m4.metric("So với 7 ngày trước", f"{smart['revenue_change']:+.1f}%")
+
+        alert_df = smart["reorder_df"]
+        urgent = alert_df[alert_df["Trạng thái"].isin(["Cần nhập ngay", "Nguy cơ thiếu hàng"])] if not alert_df.empty else pd.DataFrame()
+        if not urgent.empty:
+            st.warning(f"Hệ thống phát hiện {len(urgent)} nguyên liệu cần chú ý. Xem tab Dự báo & nhập hàng để biết số lượng đề xuất.")
+        else:
+            st.success(f"Chưa phát hiện nguyên liệu có nguy cơ thiếu trong {lead_days_setting + safety_days_setting} ngày kế hoạch.")
+
+        tab_overview, tab_forecast, tab_reorder, tab_products = st.tabs([
+            "📈 Xu hướng kinh doanh", "🔮 Dự báo nhu cầu", "📦 Kế hoạch nhập kho", "🥤 Hiệu quả sản phẩm"
+        ])
+
+        with tab_overview:
+            st.subheader("Doanh thu và sản lượng theo ngày")
+            daily = smart["daily_df"]
+            if not daily.empty:
+                chart_df = daily.set_index("Ngày")[["Doanh thu"]]
+                st.line_chart(chart_df)
+                st.dataframe(daily.rename(columns={"Ngày": "Ngày bán", "Doanh thu": "Doanh thu (VNĐ)", "Số đơn": "Số đơn", "Số ly": "Số ly"}), use_container_width=True, hide_index=True)
+            else:
+                st.info("Chưa đủ dữ liệu theo ngày.")
+            st.caption("Dữ liệu được tổng hợp từ hóa đơn đã lưu. So sánh tuần sử dụng 7 ngày gần nhất và 7 ngày liền trước đó.")
+
+        with tab_forecast:
+            st.subheader("Dự báo số ly bán trong 7 ngày tới")
+            st.info("Phương pháp: 65% bình quân bán/ngày trong 7 ngày gần nhất + 35% bình quân bán/ngày trong giai đoạn lịch sử tối đa 28 ngày. Đây là mô hình dự báo cơ sở, minh bạch và có thể giải thích khi thuyết trình.")
+            forecast_df = smart["product_forecast_df"]
+            if not forecast_df.empty:
+                st.bar_chart(forecast_df.set_index("Món")[["Dự báo 7 ngày tới (ly)"]])
+                st.dataframe(forecast_df, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "📥 Tải dự báo nhu cầu CSV",
+                    data=forecast_df.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="happy_milk_tea_du_bao_nhu_cau.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.info("Chưa có dữ liệu bán sản phẩm để dự báo.")
+
+        with tab_reorder:
+            st.subheader("Đề xuất nhập nguyên liệu")
+            st.caption(f"Đang tính theo thời gian giao hàng {lead_days_setting} ngày và dự phòng {safety_days_setting} ngày. Số liệu chỉ mang tính tham khảo, Admin cần xác nhận trước khi nhập hàng.")
+            reorder_df = smart["reorder_df"].drop(columns=["_priority"], errors="ignore")
+            if not reorder_df.empty:
+                st.dataframe(reorder_df, use_container_width=True, hide_index=True)
+                suggested_df = reorder_df[reorder_df["Đề xuất nhập"] > 0].copy()
+                if not suggested_df.empty:
+                    st.markdown("#### Danh sách cần cân nhắc đặt hàng")
+                    st.dataframe(suggested_df[["Nguyên liệu", "Đề xuất nhập", "Đơn vị", "Trạng thái"]], use_container_width=True, hide_index=True)
+                else:
+                    st.success("Tồn kho hiện tại đáp ứng mức dự báo cơ sở.")
+                st.download_button(
+                    "📥 Tải kế hoạch nhập kho CSV",
+                    data=reorder_df.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="happy_milk_tea_ke_hoach_nhap_kho.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.info("Chưa có dữ liệu tồn kho để lập kế hoạch nhập hàng.")
+
+        with tab_products:
+            st.subheader("Sản phẩm bán chạy")
+            forecast_df = smart["product_forecast_df"]
+            if not forecast_df.empty:
+                best = forecast_df.sort_values("Đã bán 28 ngày", ascending=False).head(5)
+                st.bar_chart(best.set_index("Món")[["Đã bán 28 ngày"]])
+                st.markdown("#### Doanh thu và lợi nhuận gộp theo sản phẩm")
+                margin_view = forecast_df.sort_values("Lợi nhuận gộp 28 ngày (VNĐ)", ascending=False)
+                st.dataframe(margin_view[["Món", "Đã bán 28 ngày", "Doanh thu 28 ngày (VNĐ)", "Lợi nhuận gộp 28 ngày (VNĐ)", "Biên lợi nhuận (%)"]], use_container_width=True, hide_index=True)
+                st.caption("Sản phẩm có doanh số cao chưa chắc có biên lợi nhuận cao. Hãy cân nhắc cả số lượng bán và lợi nhuận trước khi chạy khuyến mãi.")
+            else:
+                st.info("Chưa có dữ liệu sản phẩm.")
+
+        st.divider()
+        st.markdown("### 💡 Khuyến nghị quản trị")
+        recommendations = []
+        if smart["revenue_change"] is not None:
+            if smart["revenue_change"] > 10:
+                recommendations.append(f"Doanh thu 7 ngày gần nhất tăng {smart['revenue_change']:.1f}% so với tuần trước. Nên kiểm tra tồn kho các nguyên liệu dùng cho nhóm món bán chạy để tránh thiếu hàng.")
+            elif smart["revenue_change"] < -10:
+                recommendations.append(f"Doanh thu giảm {abs(smart['revenue_change']):.1f}% so với tuần trước. Có thể thử chương trình ưu đãi ngắn hạn cho các món có lượng bán thấp, đồng thời theo dõi biên lợi nhuận.")
+            else:
+                recommendations.append("Doanh thu tương đối ổn định so với tuần trước. Ưu tiên duy trì chất lượng và kiểm soát hao hụt nguyên liệu.")
+        if not smart["product_forecast_df"].empty:
+            top_product = smart["product_forecast_df"].iloc[0]
+            recommendations.append(f"Món có nhu cầu dự báo cao nhất là {top_product['Món']} (khoảng {top_product['Dự báo 7 ngày tới (ly)']:.1f} ly trong 7 ngày). Nên ưu tiên chuẩn bị nguyên liệu liên quan.")
+        if not urgent.empty:
+            urgent_names = ", ".join(urgent["Nguyên liệu"].astype(str).tolist()[:5])
+            recommendations.append(f"Ưu tiên kiểm tra và đặt bổ sung: {urgent_names}.")
+        if not recommendations:
+            recommendations.append("Tiếp tục ghi nhận đơn hàng và cập nhật tồn kho thường xuyên để cải thiện độ tin cậy của dự báo.")
+        for rec in recommendations:
+            st.markdown(f"- {rec}")
+
+        st.caption("Lưu ý phương pháp: Dự báo dựa trên hóa đơn đã lưu và định lượng công thức hiện có trong app. Khi dữ liệu lịch sử còn ít, kết quả chỉ mang tính tham khảo; không tự động tạo đơn mua hàng hoặc thay đổi tồn kho.")
+
 
 # ============================================
 # 10. INVENTORY MANAGEMENT PAGE
